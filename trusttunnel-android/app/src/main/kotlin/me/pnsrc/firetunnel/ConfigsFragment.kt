@@ -8,6 +8,9 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.text.InputType
 import android.widget.RadioGroup
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +26,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
 import me.pnsrc.firetunnel.data.ConfigManager
+import me.pnsrc.firetunnel.data.OpenFluxProfile
 import me.pnsrc.firetunnel.data.VpnConfig
 
 class ConfigsFragment : Fragment() {
@@ -96,7 +100,8 @@ class ConfigsFragment : Fragment() {
             getString(R.string.add_constructor),
             getString(R.string.add_via_qr),
             getString(R.string.add_manually),
-            getString(R.string.import_from_file)
+            getString(R.string.import_from_file),
+            getString(R.string.openflux_direct)
         )
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.add_config)
@@ -106,9 +111,61 @@ class ConfigsFragment : Fragment() {
                     1 -> openQrScanner()
                     2 -> showManualInputDialog()
                     3 -> fileLauncher.launch("*/*")
+                    4 -> showOpenFluxDialog()
                 }
             }
             .show()
+    }
+
+    private fun showOpenFluxDialog() {
+        val ctx = requireContext()
+        val inputs = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (24 * resources.displayMetrics.density).toInt()
+            setPadding(pad, 0, pad, 0)
+        }
+        val server = EditText(ctx).apply {
+            hint = "vpn.example.net:8445"
+            isSingleLine = true
+        }
+        val key = EditText(ctx).apply {
+            hint = getString(R.string.openflux_key)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSingleLine = true
+        }
+        val document = EditText(ctx).apply {
+            hint = getString(R.string.openflux_document)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            isSingleLine = true
+        }
+        inputs.addView(server)
+        inputs.addView(document)
+        inputs.addView(key)
+        val dialog = MaterialAlertDialogBuilder(ctx)
+            .setTitle(R.string.openflux_direct)
+            .setView(inputs)
+            .setPositiveButton(R.string.save, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val profile = OpenFluxProfile.create(
+                    server.text.toString(), key.text.toString(), document.text.toString()
+                )
+                if (profile == null) {
+                    key.error = getString(R.string.openflux_profile_error)
+                } else {
+                    configManager.saveConfig(VpnConfig(
+                        java.util.UUID.randomUUID().toString(),
+                        "OpenFlux • ${profile.displayTarget}", profile.encode()
+                    ))
+                    key.text.clear()
+                    dialog.dismiss()
+                    loadConfigs()
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun openQrScanner() {

@@ -129,4 +129,8 @@
     <string name="about_kernel">Linux kernel</string>
     <string name="about_device">Device</string>
     <string name="about_arch">Architecture</string>
+    <string name="openflux_direct">OpenFlux</string>
+    <string name="openflux_key">64-digit hexadecimal key</string>
+    <string name="openflux_profile_error">Enter a host:port or an editable Yandex Docs URL and a 64-digit shared key.</string>
+    <string name="openflux_document">Your Yandex Docs URL (optional)</string>
 </resources>

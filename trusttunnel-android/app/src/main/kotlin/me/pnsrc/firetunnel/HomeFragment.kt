@@ -90,6 +90,7 @@ class HomeFragment : Fragment() {
             }
 
             updateStatusUI(state)
+            intent.getStringExtra(FireTunnelVpnService.EXTRA_ERROR_MSG)?.let { statusText.text = it }
 
             val stats = intent.getStringExtra(FireTunnelVpnService.EXTRA_STATS)
             if (!stats.isNullOrBlank()) updateStats(stats)

@@ -25,6 +25,8 @@ class ConfigManager(private val context: Context) {
             .mapNotNull { (key, value) ->
                 val toml = value as? String ?: return@mapNotNull null
                 val id   = key.removePrefix("cfg_")
+                val openFlux = OpenFluxProfile.decode(toml)
+                if (openFlux != null) return@mapNotNull VpnConfig(id, "OpenFlux • ${openFlux.displayTarget}", toml)
                 VpnConfig(id = id, name = extractHostname(toml).ifBlank { id }, rawToml = toml)
             }
             .sortedBy { it.name }

@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'trusttunnel-android/**'
+      - 'scripts/build_openflux_android.sh'
       - 'platform/android/**'
       - 'trusttunnel/**'
       - 'core/**'
@@ -17,6 +18,7 @@ on:
   pull_request:
     paths:
       - 'trusttunnel-android/**'
+      - 'scripts/build_openflux_android.sh'
       - 'platform/android/**'
       - 'trusttunnel/**'
       - 'core/**'
@@ -130,6 +132,19 @@ jobs:
           echo "cmake.dir=${CMAKE_INSTALL_ROOT}" >> trusttunnel-android/local.properties
           # Ensure ninja is also available (needed by CMake in Android builds)
           which ninja || sudo apt-get install -y ninja-build
+
+      - name: Set up Go for OpenFlux
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.6'
+          cache: false
+
+      - name: Build pinned OpenFlux Android core
+        run: scripts/build_openflux_android.sh
+
+      - name: Test Android profile parsing
+        working-directory: trusttunnel-android
+        run: bash ./gradlew testDebugUnitTest --stacktrace
 
       - name: Build debug APK
         working-directory: trusttunnel-android

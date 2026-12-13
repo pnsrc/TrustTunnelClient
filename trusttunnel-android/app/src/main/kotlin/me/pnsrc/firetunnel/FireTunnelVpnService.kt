@@ -17,6 +17,7 @@ import android.util.Log
 import com.adguard.trusttunnel.VpnClient
 import com.adguard.trusttunnel.VpnClientListener
 import com.adguard.trusttunnel.VpnState
+import me.pnsrc.firetunnel.data.OpenFluxProfile
 
 /**
  * FireTunnel VPN foreground service.
@@ -59,7 +60,7 @@ class FireTunnelVpnService : VpnService() {
     }
 
     @Volatile private var vpnClient: VpnClient? = null
-    @Volatile private var fallbackTun: ParcelFileDescriptor? = null
+    @Volatile private var openFlux: OpenFluxConnection? = null
     @Volatile private var connectThread: Thread? = null
     @Volatile private var connectedAt: Long = 0L
 
@@ -81,8 +82,35 @@ class FireTunnelVpnService : VpnService() {
                 broadcastState(STATE_CONNECTING)
                 startForegroundCompat(buildNotification(STATE_CONNECTING))
                 cancelConnectThread()
-                connectThread = Thread({ connectInBackground(toml, startId) }, "vpn-connect")
-                    .also { it.start() }
+                unregisterNetworkCallback()
+                teardownVpnClient()
+                if (toml.startsWith(OpenFluxProfile.PREFIX)) {
+                    val profile = OpenFluxProfile.decode(toml)
+                    if (profile == null) {
+                        broadcastState(STATE_ERROR, "Invalid OpenFlux profile")
+                        stopSelf(startId)
+                        return START_NOT_STICKY
+                    }
+                    val prior = connectThread
+                    val connection = OpenFluxConnection()
+                    openFlux = connection
+                    connectThread = Thread({
+                        try {
+                            prior?.join()
+                            if (openFlux === connection) connectOpenFlux(connection, profile, startId)
+                        } catch (_: InterruptedException) {
+                            connection.cancel()
+                        }
+                    }, "openflux-connect").also { it.start() }
+                } else {
+                    val prior = connectThread
+                    connectThread = Thread({
+                        try {
+                            prior?.join()
+                            connectInBackground(toml, startId)
+                        } catch (_: InterruptedException) { }
+                    }, "vpn-connect").also { it.start() }
+                }
             }
             ACTION_DISCONNECT -> stopVpn(startId)
             else -> stopSelf(startId)
@@ -100,7 +128,6 @@ class FireTunnelVpnService : VpnService() {
         cancelConnectThread()
         unregisterNetworkCallback()
         teardownVpnClient()
-        closeFallbackTun()
     }
 
     // ── Background connection ──────────────────────────────────────────────────
@@ -115,10 +142,9 @@ class FireTunnelVpnService : VpnService() {
         }
 
         if (!VpnClient.nativeLibraryLoaded) {
-            Log.w(TAG, "Native library absent — TUN up but no forwarding")
-            fallbackTun = tun
-            broadcastState(STATE_CONNECTED)
-            startForegroundCompat(buildNotification(STATE_CONNECTED))
+            runCatching { tun.close() }
+            broadcastState(STATE_ERROR, "TrustTunnel native library is missing")
+            stopSelf(startId)
             return
         }
 
@@ -150,7 +176,6 @@ class FireTunnelVpnService : VpnService() {
         cancelConnectThread()
         unregisterNetworkCallback()
         teardownVpnClient()
-        closeFallbackTun()
         broadcastState(STATE_DISCONNECTED)
         stopForeground(STOP_FOREGROUND_REMOVE)
         if (startId != null) stopSelf(startId) else stopSelf()
@@ -177,9 +202,38 @@ class FireTunnelVpnService : VpnService() {
         null
     }
 
-    private fun closeFallbackTun() {
-        runCatching { fallbackTun?.close() }
-        fallbackTun = null
+    private fun connectOpenFlux(connection: OpenFluxConnection, profile: OpenFluxProfile, startId: Int) {
+        try {
+            connection.run(profile, establish = {
+                Builder().setSession("FireTunnel / OpenFlux")
+                    .setMtu(1280)
+                    .addAddress("10.10.10.2", 24)
+                    .addRoute("0.0.0.0", 0)
+                    .addDnsServer("1.1.1.1")
+                    .addDisallowedApplication(packageName)
+                    .establish()
+            }) { active ->
+                if (openFlux === connection) {
+                    if (active) connectedAt = System.currentTimeMillis()
+                    val state = if (active) STATE_CONNECTED else STATE_CONNECTING
+                    broadcastState(state)
+                    startForegroundCompat(buildNotification(state))
+                }
+            }
+        } catch (_: InterruptedException) {
+            // Normal cancellation during startup.
+        } catch (_: Exception) {
+            failOpenFlux(connection, startId)
+        } catch (_: LinkageError) {
+            failOpenFlux(connection, startId)
+        }
+    }
+
+    private fun failOpenFlux(connection: OpenFluxConnection, startId: Int) {
+        if (openFlux === connection) {
+            broadcastState(STATE_ERROR, "OpenFlux failed to connect. Check the exit address and key.")
+            stopSelf(startId)
+        }
     }
 
     // ── VpnClientListener ─────────────────────────────────────────────────────
@@ -227,11 +281,10 @@ class FireTunnelVpnService : VpnService() {
     // ── Connect thread ─────────────────────────────────────────────────────────
 
     private fun cancelConnectThread() {
-        connectThread?.let { thread ->
-            thread.interrupt()
-            runCatching { thread.join(3_000) }
-        }
-        connectThread = null
+        openFlux?.cancel()
+        openFlux = null
+        // New work joins the previous worker off the main thread.
+        connectThread?.interrupt()
     }
 
     // ── Network monitoring ─────────────────────────────────────────────────────

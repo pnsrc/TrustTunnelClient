@@ -26,3 +26,5 @@ env/
 # Never committed.
 trusttunnel/include/vpn/trusttunnel/version.h
 trusttunnel/trusttunnel_client.rc
+
+/trusttunnel-android/app/libs/openflux.aar

@@ -96,3 +96,7 @@ Apache 2.0
 - [Changelog](CHANGELOG.md)
 - [Verifying releases](VERIFY_RELEASES.md)
 - [License](LICENSE)
+
+## FireTunnel OpenFlux profiles
+
+See [the OpenFlux setup guide](integrations/openflux/README.md) for the separate Android and Qt modes.

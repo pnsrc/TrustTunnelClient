@@ -24,9 +24,6 @@ jobs:
           submodules: true
           fetch-depth: 0
 
-      - name: Update submodules to tracked branches
-        run: git submodule update --init --recursive --remote
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -110,6 +107,9 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: python ./scripts/bootstrap_conan_deps.py
+
+      - name: Add OpenFlux to FireTunnel desktop
+        run: python scripts/prepare_openflux_desktop.py
 
       - name: Configure (Unix)
         if: matrix.os != 'windows-latest'

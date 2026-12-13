@@ -44,6 +44,7 @@ See [README.md](README.md) for full product details and
 | `scripts/` | Build helpers, Conan export, version increment, install script version update, git hooks |
 | `cmake/` | CMake modules: unit test helper, Conan bootstrapping/provider |
 | `integration-tests/` | Docker-based integration test harness |
+| `integrations/openflux/` | OpenFlux desktop adapter, setup guide, and loopback smoke test |
 | `conan/` | Conan user settings and build profiles |
 | `fastlane/` | iOS/Android release automation (Fastfile, Matchfile) |
 | `.devcontainer/` | Docker-based remote debugging environment (see below) |

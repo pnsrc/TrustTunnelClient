@@ -72,7 +72,7 @@ class VpnClient(
             LOG.error("createNative returned null pointer")
             return false
         }
-        return startNative(nativePtr, vpnTunInterface?.detachFd() ?: -1)
+        return startNative(nativePtr, vpnTunInterface?.detachFd() ?: -1, true)
     }
 
     fun stop() = synchronized(sync) {
@@ -120,7 +120,7 @@ class VpnClient(
 
     // ── JNI stubs (implemented in trusttunnel_android.so) ─────────────────────
     private external fun createNative(config: String): Long
-    private external fun startNative(nativePtr: Long, tunFd: Int): Boolean
+    private external fun startNative(nativePtr: Long, tunFd: Int, fallIntoRecovery: Boolean): Boolean
     private external fun stopNative(nativePtr: Long)
     private external fun notifyNetworkChangeNative(nativePtr: Long, available: Boolean)
     private external fun destroyNative(nativePtr: Long)

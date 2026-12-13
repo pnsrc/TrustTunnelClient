@@ -45,5 +45,8 @@ enable_testing()
 
 option(BUILD_TRUSTTUNNEL_QT "Build Qt desktop client" OFF)
 if (BUILD_TRUSTTUNNEL_QT)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/prepare_openflux_desktop.py"
+                    COMMAND_ERROR_IS_FATAL ANY)
     add_subdirectory(trusttunnel-qt)
 endif()
