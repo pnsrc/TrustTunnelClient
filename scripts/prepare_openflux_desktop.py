@@ -42,3 +42,72 @@ for unit in ("src/vpn/qt_trusttunnel_client.cpp", "src/vpn/helper_main.cpp"):
         if original.count(old) != 1:
             raise SystemExit(f"Qt connection API changed: {unit}")
         path.write_text(original.replace(old, new, 1), encoding="utf-8")
+
+
+# Use the actual packaged GUI entry point for runtime dependency checks.
+main = qt / "main.cpp"
+original = main.read_text(encoding="utf-8")
+result = original
+for old, new in [
+    ('#include <QIcon>', '#include <QIcon>\n#include <QAction>'),
+    ('    return app.exec();', """    if (app.arguments().contains(QStringLiteral("--smoke-test"))) {
+        app.processEvents();
+        for (auto *action : w->findChildren<QAction *>()) {
+            if (action->text().startsWith(QStringLiteral("OpenFlux (SOCKS5)"))) {
+                delete w;
+                return 0;
+            }
+        }
+        delete w;
+        return 2;
+    }
+    return app.exec();"""),
+]:
+    if new not in result:
+        if result.count(old) != 1:
+            raise SystemExit(f"Qt entry point changed: {old}")
+        result = result.replace(old, new, 1)
+if result != original:
+    main.write_text(result, encoding="utf-8")
+
+# Include the staged engine and notices in NSIS, and remove only those files
+# on uninstall (do not recursively delete user additions in that directory).
+installer = qt / "win/installer.nsi"
+original = installer.read_text(encoding="utf-8")
+result = original
+for old, new in [
+    ('  ; Qt plugins required at runtime', """  SetOutPath "$INSTDIR\\openflux"
+  File "${BUILD_DIR}\\openflux\\openflux.exe"
+  File "${BUILD_DIR}\\openflux\\LICENSE"
+  File "${BUILD_DIR}\\openflux\\NOTICE"
+  File "${BUILD_DIR}\\openflux\\SOURCE.txt"
+  SetOutPath "$INSTDIR"
+  File "${BUILD_DIR}\\WINTUN_LICENSE.txt"
+  File "${BUILD_DIR}\\LICENSE"
+
+  SetOutPath "$INSTDIR\\networkinformation"
+  File /nonfatal "${BUILD_DIR}\\networkinformation\\*.dll"
+  SetOutPath "$INSTDIR\\iconengines"
+  File /nonfatal "${BUILD_DIR}\\iconengines\\*.dll"
+  SetOutPath "$INSTDIR"
+
+  ; Qt plugins required at runtime"""),
+    ('  Delete "$INSTDIR\\Uninstall.exe"', """  Delete "$INSTDIR\\Uninstall.exe"
+  Delete "$INSTDIR\\WINTUN_LICENSE.txt"
+  Delete "$INSTDIR\\LICENSE"
+  Delete "$INSTDIR\\openflux\\openflux.exe"
+  Delete "$INSTDIR\\openflux\\LICENSE"
+  Delete "$INSTDIR\\openflux\\NOTICE"
+  Delete "$INSTDIR\\openflux\\SOURCE.txt"
+  RMDir "$INSTDIR\\openflux"
+  Delete "$INSTDIR\\networkinformation\\*.dll"
+  RMDir "$INSTDIR\\networkinformation"
+  Delete "$INSTDIR\\iconengines\\*.dll"
+  RMDir "$INSTDIR\\iconengines" """.rstrip()),
+]:
+    if new not in result:
+        if result.count(old) != 1:
+            raise SystemExit(f"NSIS template changed: {old}")
+        result = result.replace(old, new, 1)
+if result != original:
+    installer.write_text(result, encoding="utf-8")

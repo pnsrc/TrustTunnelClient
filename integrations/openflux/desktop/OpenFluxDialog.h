@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QProcessEnvironment>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -12,7 +13,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QProcess>
-#include <QProcessEnvironment>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSysInfo>
@@ -23,20 +23,32 @@
 
 class OpenFluxDialog final : public QDialog {
 public:
-    explicit OpenFluxDialog(QWidget *parent) : QDialog(parent) {
+    explicit OpenFluxDialog(QWidget *parent, QString selectedEngine = {}) : QDialog(parent), m_path(selectedEngine) {
         setWindowTitle(tr("OpenFlux (SOCKS5)"));
+#if defined(Q_OS_WIN)
+        const QString bundled = QDir(QCoreApplication::applicationDirPath())
+                .filePath(QStringLiteral("openflux/openflux.exe"));
+        if (m_path.isEmpty() && QFileInfo(bundled).isFile()) {
+            m_path = bundled;
+        }
+#endif
         auto *form = new QFormLayout(this);
         m_server = new QLineEdit(this);
+        m_server->setObjectName(QStringLiteral("OpenFluxServer"));
         m_server->setPlaceholderText(QStringLiteral("vpn.example.net:8445"));
         m_document = new QLineEdit(this);
         m_document->setPlaceholderText(tr("Your editable Yandex Docs URL (optional)"));
         m_secret = new QLineEdit(this);
+        m_secret->setObjectName(QStringLiteral("OpenFluxKey"));
         m_secret->setEchoMode(QLineEdit::Password);
         m_status = new QLabel(tr("Only apps configured to use 127.0.0.1:1081 are tunneled."), this);
         m_status->setWordWrap(true);
-        m_engine = new QPushButton(tr("Select official OpenFlux v0.18.0 binary"), this);
+        m_status->setObjectName(QStringLiteral("OpenFluxStatus"));
+        m_engine = new QPushButton(m_path.isEmpty() ? tr("Select official OpenFlux v0.18.0 binary")
+                                                   : tr("Bundled OpenFlux v0.18.0 (change…)"), this);
         m_start = new QPushButton(tr("Connect"), this);
         m_stop = new QPushButton(tr("Disconnect"), this);
+        m_start->setObjectName(QStringLiteral("OpenFluxConnect"));
         m_stop->setEnabled(false);
         form->addRow(tr("Exit host:port"), m_server);
         form->addRow(tr("Yandex Docs"), m_document);
@@ -101,7 +113,7 @@ private:
     // Digests published with the upstream v0.18.0 release. This also prevents an arbitrary file
     // selected in the UAC-elevated Windows process from being executed.
     static QByteArray digest() {
-        const QString cpu = QSysInfo::currentCpuArchitecture();
+        const QString cpu = QSysInfo::buildCpuArchitecture();
         const bool arm = cpu == QStringLiteral("arm64") || cpu == QStringLiteral("aarch64");
         const bool x64 = cpu == QStringLiteral("x86_64") || cpu == QStringLiteral("amd64");
         if (!arm && !x64) {
@@ -194,7 +206,7 @@ private:
         }
         m_process.setProcessEnvironment(env);
         m_timeout.start(25000);
-        m_process.start(executablePath, {QStringLiteral("--config=") + configPath});
+        m_process.start(executablePath, {QStringLiteral("--negotiate"), QStringLiteral("--config=") + configPath});
     }
 
     static bool saveFile(const QString &path, const QByteArray &bytes, QFileDevice::Permissions perms) {
@@ -202,7 +214,14 @@ private:
         if (!f.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
             return false;
         }
-        return f.setPermissions(perms) && f.write(bytes) == bytes.size() && f.flush();
+#if !defined(Q_OS_WIN)
+        if (!f.setPermissions(perms)) {
+            return false;
+        }
+#else
+        Q_UNUSED(perms);
+#endif
+        return f.write(bytes) == bytes.size() && f.flush();
     }
 
     void readStatus() {

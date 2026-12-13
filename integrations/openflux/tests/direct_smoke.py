@@ -64,7 +64,7 @@ def stop(proc):
             proc.wait(3)
 
 
-def main(binary):
+def main(binary, dialog=None):
     http = ThreadingHTTPServer(("127.0.0.1", 0), HttpFixture)
     socks = socketserver.ThreadingTCPServer(("127.0.0.1", 0), SocksFixture)
     socks.http_port = http.server_port
@@ -72,6 +72,8 @@ def main(binary):
         threading.Thread(target=fixture.serve_forever, daemon=True).start()
 
     ep, sp, bp = [free_port() for _ in range(3)]
+    if dialog:
+        sp = 1081
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         key, bad = tmp / "key", tmp / "bad"
@@ -92,7 +94,7 @@ def main(binary):
 
         def query(port):
             return subprocess.run(
-                ["curl", "-fsS", "--noproxy", "", "--socks5-hostname", f"127.0.0.1:{port}",
+                ["curl.exe" if os.name == "nt" else "curl", "-fsS", "--noproxy", "", "--socks5-hostname", f"127.0.0.1:{port}",
                  "--max-time", "2", f"http://{TARGET}:{http.server_port}/"],
                 capture_output=True,
             )
@@ -105,8 +107,12 @@ def main(binary):
             time.sleep(0.35)
             wrong, wrong_log = start(bad, "wrong", "--role=client", "--inbound=socks5",
                                      f"--socks5=127.0.0.1:{bp}", f"--direct-dial={remote}")
-            time.sleep(2)
-            assert "failed authentication" in exit_log.read_text()
+            for _ in range(50):
+                if "failed authentication" in exit_log.read_text(errors="replace"):
+                    break
+                time.sleep(0.2)
+            else:
+                raise AssertionError("Wrong key did not reach the exit authentication check")
             assert query(bp).returncode != 0
             assert "Authenticated peer:" not in wrong_log.read_text()
             stop(wrong)
@@ -119,18 +125,30 @@ def main(binary):
             )
             client_log = tmp / "client.log"
             with client_log.open("wb") as file:
-                processes.append(subprocess.Popen(
-                    [binary, f"--config={config}"], stdout=file, stderr=file, cwd=tmp
-                ))
+                launch = [dialog, binary, remote, str(key)] if dialog else [
+                    binary, "--negotiate", f"--config={config}"]
+                processes.append(subprocess.Popen(launch, stdout=file, stderr=file, cwd=tmp))
             for _ in range(12):
                 result = query(sp)
                 if result.returncode == 0:
                     break
                 time.sleep(0.2)
             assert result.stdout == DATA, result.stderr.decode(errors="replace")
-            assert "Authenticated peer:" in client_log.read_text()
+            expected = "DIALOG_CONNECTED" if dialog else "Authenticated peer:"
+            for _ in range(30):
+                if expected in client_log.read_text(errors="replace"):
+                    break
+                time.sleep(0.2)
+            else:
+                raise AssertionError("The client did not report an authenticated connection")
             stop(exit_node)
             assert query(sp).returncode != 0
+            if dialog:
+                (tmp / "stop-dialog").touch()
+                assert processes[-1].wait(10) == 0
+                with socket.socket() as sock:
+                    sock.settimeout(1)
+                    assert sock.connect_ex(("127.0.0.1", sp)) != 0  # No listener after close.
             print("PASS: real OpenFlux TCP/HTTP round trip; wrong key rejected; exit stopped without bypass.")
         except Exception:
             for log in sorted(tmp.glob("*.log")):
@@ -144,4 +162,4 @@ def main(binary):
 
 
 if __name__ == "__main__":
-    main(str(Path(sys.argv[1]).resolve()))
+    main(str(Path(sys.argv[1]).resolve()), str(Path(sys.argv[2]).resolve()) if len(sys.argv) > 2 else None)

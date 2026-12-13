@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -49,96 +49,25 @@ jobs:
         env:
           HOMEBREW_NO_INSTALL_CLEANUP: 1
 
-      - name: Install dependencies (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          choco install ninja -y
-          python -m pip install --upgrade pip
-          # pyyaml must be installed before bootstrap_conan_deps.py runs.
-          # Conan lists it as a dependency but pip does not guarantee it ends up
-          # importable from Git Bash's python3, so install it explicitly here.
-          python -m pip install "pyyaml>=6.0.3"
-          python -m pip install conan~=$env:CONAN_VER
-
-      - name: Set up MSVC (Windows)
-        if: matrix.os == 'windows-latest'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Install Qt (Windows)
-        if: matrix.os == 'windows-latest'
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.7.2'
-          cache: true
-          modules: 'qt5compat'
-
-      - name: Download Wintun (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          $wintunUrl = 'https://www.wintun.net/builds/wintun-0.14.1.zip'
-          $zipPath = Join-Path $Env:RUNNER_TEMP 'wintun.zip'
-          Invoke-WebRequest -Uri $wintunUrl -OutFile $zipPath
-          $extractDir = Join-Path $Env:RUNNER_TEMP 'wintun'
-          Expand-Archive -Force -Path $zipPath -DestinationPath $extractDir
-          New-Item -ItemType Directory -Force -Path build | Out-Null
-          Copy-Item -Force (Join-Path $extractDir 'wintun/bin/amd64/wintun.dll') build/
-          Copy-Item -Force (Join-Path $extractDir 'wintun/LICENSE.txt') build/WINTUN_LICENSE.txt
-
-      - name: Fix MSYS2 link shadowing MSVC (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          $msysLink = "C:\Program Files\Git\usr\bin\link.exe"
-          if (Test-Path $msysLink) {
-            Rename-Item $msysLink "link.exe.bak" -Force
-            Write-Host "Renamed $msysLink to avoid shadowing MSVC link.exe"
-          }
-
       - name: Bootstrap Conan dependencies (Linux/macOS)
-        if: matrix.os != 'windows-latest'
         shell: bash
         run: python3 ./scripts/bootstrap_conan_deps.py
-
-      - name: Bootstrap Conan dependencies (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: python ./scripts/bootstrap_conan_deps.py
 
       - name: Add OpenFlux to FireTunnel desktop
         run: python scripts/prepare_openflux_desktop.py
 
       - name: Configure (Unix)
-        if: matrix.os != 'windows-latest'
         shell: bash
         run: |
           DISABLE_HTTP3=1 make -C trusttunnel-qt configure QT_DISABLE_HTTP3=ON
         env:
           CMAKE_PREFIX_PATH: ${{ matrix.os == 'macos-latest' && '/opt/homebrew/opt/qt@6' || '' }}
 
-      - name: Configure (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: cmd
-        run: |
-          set DISABLE_HTTP3=1
-          make -C trusttunnel-qt configure QT_DISABLE_HTTP3=ON
-
       - name: Build (Unix)
-        if: matrix.os != 'windows-latest'
         shell: bash
         run: DISABLE_HTTP3=1 make -C trusttunnel-qt build QT_DISABLE_HTTP3=ON JOBS=4
         env:
           CMAKE_PREFIX_PATH: ${{ matrix.os == 'macos-latest' && '/opt/homebrew/opt/qt@6' || '' }}
-
-      - name: Build (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: cmd
-        run: |
-          set DISABLE_HTTP3=1
-          make -C trusttunnel-qt build QT_DISABLE_HTTP3=ON JOBS=4
 
       - name: Determine version
         id: version
@@ -181,39 +110,6 @@ jobs:
             cp LICENSE dist/
             tar czf TrustTunnel-${VER}-macos-arm64.tar.gz -C dist .
           fi
-
-      # ── Package: Windows ────────────────────────────────────────
-      - name: Package (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          $ver = "${{ steps.version.outputs.version }}"
-          # Ninja (single-config) puts exe directly in target dir
-          $exe = "build/trusttunnel-qt/trusttunnel-qt.exe"
-          if (!(Test-Path $exe)) {
-            # Multi-config generators (MSVC) use a config subdirectory
-            $exe = "build/trusttunnel-qt/RelWithDebInfo/trusttunnel-qt.exe"
-          }
-          if (!(Test-Path $exe)) {
-            # Last resort: search recursively
-            $found = Get-ChildItem -Recurse build/ -Filter trusttunnel-qt.exe | Select-Object -First 1
-            if ($found) { $exe = $found.FullName }
-            else { throw "Cannot find trusttunnel-qt.exe" }
-          }
-          $deployDir = "dist-win"
-          New-Item -ItemType Directory -Force $deployDir | Out-Null
-          Copy-Item $exe $deployDir
-          Copy-Item LICENSE $deployDir
-          # WinTUN driver DLL — required for TUN mode on Windows
-          if (Test-Path "build/wintun.dll") {
-            Copy-Item "build/wintun.dll" $deployDir
-          }
-          if (Test-Path "build/WINTUN_LICENSE.txt") {
-            Copy-Item "build/WINTUN_LICENSE.txt" $deployDir
-          }
-          windeployqt6 --release --no-translations --no-opengl-sw "$deployDir\trusttunnel-qt.exe"
-          Compress-Archive -Path "$deployDir\*" `
-            -DestinationPath "TrustTunnel-$ver-windows-x86_64.zip"
 
       - name: Upload release asset
         if: success()
