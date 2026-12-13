@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -199,12 +200,24 @@ pub struct Wire {
 }
 
 impl Wire {
-    pub fn connect(address: &str, secret: &[u8], context: &str) -> io::Result<Self> {
+    pub fn connect(
+        address: &str,
+        secret: &[u8],
+        context: &str,
+        stop: &AtomicBool,
+    ) -> io::Result<Self> {
+        let cancelled = || io::Error::new(io::ErrorKind::Interrupted, "Connection cancelled");
         let addr = address
             .to_socket_addrs()?
             .next()
             .ok_or_else(|| invalid("Missing exit address"))?;
-        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(8))?;
+        if stop.load(Relaxed) {
+            return Err(cancelled());
+        }
+        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))?;
+        if stop.load(Relaxed) {
+            return Err(cancelled());
+        }
         stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(Duration::from_millis(12)))?;
         stream.set_write_timeout(Some(Duration::from_secs(3)))?;
@@ -228,6 +241,9 @@ impl Wire {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut resend = Instant::now() + Duration::from_secs(1);
         while !w.ready {
+            if stop.load(Relaxed) {
+                return Err(cancelled());
+            }
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
