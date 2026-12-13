@@ -111,3 +111,58 @@ for old, new in [
         result = result.replace(old, new, 1)
 if result != original:
     installer.write_text(result, encoding="utf-8")
+
+# These presets are implemented in TrustTunnel's TLS stack, not OpenFlux.
+def patch_unique(path, edits):
+    old_text = path.read_text(encoding="utf-8")
+    new_text = old_text
+    for old, new in edits:
+        if new in new_text:
+            continue
+        if new_text.count(old) != 1:
+            raise SystemExit(f"Unexpected FireTunnel source: {path.name}: {old!r}")
+        new_text = new_text.replace(old, new, 1)
+    if new_text != old_text:
+        path.write_text(new_text, encoding="utf-8")
+
+
+patch_unique(qt / "include/ui/ConfigWizard.h", [
+    ("    QLineEdit *m_customSniEdit  = nullptr;", """    QLineEdit *m_customSniEdit  = nullptr;
+    QComboBox *m_tlsProfileCombo = nullptr;"""),
+])
+patch_unique(qt / "src/ui/ConfigWizard.cpp", [
+    ('''    layout->addRow(m_ru ? "Custom SNI:" : "Custom SNI:", m_customSniEdit);''', '''    layout->addRow(m_ru ? "Свой SNI:" : "Custom SNI:", m_customSniEdit);
+
+    m_tlsProfileCombo = new QComboBox(page);
+    m_tlsProfileCombo->setObjectName(QStringLiteral("TrustTunnelTlsProfile"));
+    m_tlsProfileCombo->addItem(m_ru ? "По умолчанию (Chrome)" : "Default (Chrome)", QString());
+    m_tlsProfileCombo->addItem("Chrome", QStringLiteral("chrome"));
+    m_tlsProfileCombo->addItem("Chrome Canary", QStringLiteral("chrome_canary"));
+    m_tlsProfileCombo->addItem("Safari", QStringLiteral("safari"));
+    m_tlsProfileCombo->addItem("Firefox", QStringLiteral("firefox"));
+    m_tlsProfileCombo->addItem("OkHttp", QStringLiteral("okhttp"));
+    m_tlsProfileCombo->addItem("OpenSSL", QStringLiteral("openssl"));
+    m_tlsProfileCombo->addItem("BoringSSL", QStringLiteral("boringssl"));
+    m_tlsProfileCombo->setToolTip(m_ru
+        ? "Меняет TLS ClientHello, а не идентификатор устройства."
+        : "Changes TLS ClientHello, not your device identifier.");
+    layout->addRow(m_ru ? "TLS-профиль:" : "TLS profile:", m_tlsProfileCombo);'''),
+    ('    const QString crandom = tomlField(text, QStringLiteral("client_random"));', '''    QString profile = tomlField(text, QStringLiteral("tls_profile"));
+    if (profile == QStringLiteral("default")) profile = QStringLiteral("boringssl");
+    const int profileIndex = m_tlsProfileCombo->findData(profile);
+    if (!profile.isEmpty() && profileIndex < 0) {
+        m_importStatus->setText(m_ru ? "Неизвестный TLS-профиль" : "Unknown TLS profile");
+        m_importStatus->setStyleSheet("color: #cc3333;");
+        return;
+    }
+    const QString crandom = tomlField(text, QStringLiteral("client_random"));'''),
+    ('    m_customSniEdit->setText(sni);', '''    m_customSniEdit->setText(sni);
+    m_tlsProfileCombo->setCurrentIndex(profileIndex < 0 ? 0 : profileIndex);'''),
+    (r'    toml += QString("custom_sni = \"%1\"\n").arg(m_customSniEdit->text().trimmed());', r'''    toml += QString("custom_sni = \"%1\"\n").arg(m_customSniEdit->text().trimmed());
+    const QString profile = m_tlsProfileCombo->currentData().toString();
+    if (!profile.isEmpty()) {
+        toml += QString("tls_profile = \"%1\"\n").arg(profile);
+    }'''),
+    ('''    row("Custom SNI", sni.isEmpty() ? "-" : sni);''', '''    row("Custom SNI", sni.isEmpty() ? "-" : sni);
+    row(m_ru ? "TLS-профиль" : "TLS profile", m_tlsProfileCombo->currentText());'''),
+])

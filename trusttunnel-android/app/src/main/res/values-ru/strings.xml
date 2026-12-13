@@ -61,6 +61,8 @@
     <string name="ctor_username_hint">Имя пользователя</string>
     <string name="ctor_password_hint">Пароль</string>
     <string name="ctor_sni_hint">Произвольный SNI (необязательно)</string>
+    <string name="ctor_tls_profile">TLS-профиль</string>
+    <string name="ctor_tls_default">По умолчанию (Chrome)</string>
     <string name="ctor_dns_hint">DNS-серверы, по одному на строку</string>
     <string name="ctor_exclusions_hint">Исключения, по одному на строку (необязательно)</string>
     <string name="ctor_mode_label">Режим VPN</string>

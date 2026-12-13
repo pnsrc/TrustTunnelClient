@@ -8,10 +8,12 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.text.InputType
 import android.widget.RadioGroup
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -215,6 +217,12 @@ class ConfigsFragment : Fragment() {
         val v = LayoutInflater.from(requireContext())
             .inflate(R.layout.dialog_config_constructor, null)
 
+        v.findViewById<Spinner>(R.id.ctorTlsProfile).adapter = ArrayAdapter(
+            requireContext(), android.R.layout.simple_spinner_item,
+            listOf(getString(R.string.ctor_tls_default), "Chrome", "Chrome Canary",
+                "Safari", "Firefox", "OkHttp", "OpenSSL", "BoringSSL")
+        ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.constructor_title)
             .setView(v)
@@ -258,6 +266,9 @@ class ConfigsFragment : Fragment() {
                 .joinToString(", ") { "\"$it\"" }
 
         val sni = textOf(root, R.id.ctorSni)
+        val profile = listOf("", "chrome", "chrome_canary", "safari", "firefox", "okhttp",
+            "openssl", "boringssl")
+            .getOrElse(root.findViewById<Spinner>(R.id.ctorTlsProfile).selectedItemPosition) { "" }
         val dnsList = quotedList(textOf(root, R.id.ctorDns), Regex("[\\r\\n,]+"))
             .ifBlank { "\"1.1.1.1\", \"8.8.8.8\"" }
         val exclList = quotedList(textOf(root, R.id.ctorExclusions), Regex("[\\r\\n]+"))
@@ -283,6 +294,7 @@ class ConfigsFragment : Fragment() {
             appendLine("username = \"$username\"")
             appendLine("password = \"$password\"")
             if (sni.isNotBlank()) appendLine("custom_sni = \"$sni\"")
+            if (profile.isNotEmpty()) appendLine("tls_profile = \"$profile\"")
             appendLine("skip_verification = $skipVerify")
         }
     }

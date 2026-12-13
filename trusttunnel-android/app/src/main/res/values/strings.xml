@@ -61,6 +61,8 @@
     <string name="ctor_username_hint">Username</string>
     <string name="ctor_password_hint">Password</string>
     <string name="ctor_sni_hint">Custom SNI (optional)</string>
+    <string name="ctor_tls_profile">TLS profile</string>
+    <string name="ctor_tls_default">Default (Chrome)</string>
     <string name="ctor_dns_hint">DNS servers, one per line</string>
     <string name="ctor_exclusions_hint">Exclusions, one per line (optional)</string>
     <string name="ctor_mode_label">VPN mode</string>
