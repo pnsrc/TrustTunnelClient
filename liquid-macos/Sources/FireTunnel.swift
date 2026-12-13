@@ -284,7 +284,7 @@ struct Dashboard: View {
                 Text("OPENFLUX DIRECT").font(small).tracking(0.8)
             }.foregroundStyle(.white.opacity(0.9)).padding(.horizontal, 14).padding(.vertical, 9)
                 .modifier(NativeGlass(tint: sky.opacity(0.14)))
-        }.padding(.horizontal, 33).padding(.top, 16).padding(.bottom, 11)
+        }.padding(.horizontal, 33).padding(.top, 34).padding(.bottom, 11)
     }
 
     var hero: some View {
