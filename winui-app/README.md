@@ -28,3 +28,12 @@ Choose **TrustTunnel · HTTP/2** in the profile selector. Enter the endpoint,
 username and password. Advanced fields accept a certificate hostname,
 a custom SNI, and an optional path to a public PEM certificate or CA.
 See the [shared settings and limits](../native-ui/README.md).
+
+## Интерфейс 0.5.0
+
+В широком окне профили остаются слева, а круглая кнопка подключения и
+параметры выбранного профиля находятся справа. В узком окне кнопка «Профили»
+возвращает к списку. Кнопка «+» открывает кабинет подписок. Журнал показывает
+изменения состояния только до закрытия приложения; время активного сеанса
+показывается после подключения. Системный VPN и измерение трафика сюда не
+добавлены: по-прежнему используется локальный SOCKS5.

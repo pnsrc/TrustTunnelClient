@@ -41,8 +41,6 @@ public sealed partial class MainWindow : Window
             AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
             AppWindow.TitleBar.ButtonForegroundColor = Colors.White;
             AppWindow.Resize(new SizeInt32(1110, 743));
-            if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
-                presenter.IsResizable = false;
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
@@ -53,7 +51,13 @@ public sealed partial class MainWindow : Window
 
         _timer = DispatcherQueue.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(150);
-        _timer.Tick += (_, _) => ReadStatus();
+        _timer.Tick += (_, _) =>
+        {
+            ReadStatus();
+            UpdateSession();
+            if (++_ticks % 7 == 0) RefreshSidebar();
+        };
+        Shell.SizeChanged += (_, _) => ApplyLayout();
         Closed += (_, _) =>
         {
             _timer.Stop();
@@ -67,13 +71,24 @@ public sealed partial class MainWindow : Window
                 bool healthy = !_missingCore && TryCore(Native.Status) == 0
                     && TryCore(() => Native.StartTrust("", "", "", "", "", "", LocalPort)) == -1
                     && DashboardNative.Status(IntPtr.Zero, 0) > 0 && DashboardProfiles is not null;
+                // Exercise both arrangements and all public status presentations.
+                ApplyLayout(650);
+                healthy &= ProfilePane.Visibility == Visibility.Visible && DetailPane.Visibility == Visibility.Collapsed;
+                ShowProfile(null);
+                healthy &= ProfilePane.Visibility == Visibility.Collapsed && DetailPane.Visibility == Visibility.Visible;
+                ApplyLayout(920);
+                healthy &= ProfilePane.Visibility == Visibility.Visible && DetailPane.Visibility == Visibility.Visible;
+                Render(1); healthy &= StateBadge.Text == "ЗАПУСК";
+                Render(2); healthy &= ConnectedDetails.Visibility == Visibility.Visible;
+                Render(0); healthy &= ConnectedDetails.Visibility == Visibility.Collapsed;
                 App.Trace($"Window loaded; native status check passed: {healthy}");
                 Environment.Exit(healthy ? 0 : 42);
             };
         if (Environment.GetCommandLineArgs().Contains("--trusttunnel")) ProtocolChoice.SelectedIndex = 1;
         ApplyProtocol();
         if (File.Exists(Path.Combine(EnrollmentPath, "enrollment-v1.bin")))
-            TryCore(() => DashboardNative.Init(EnrollmentPath, "FireTunnel Windows"));
+            _dashboardReady = TryCore(() => DashboardNative.Init(EnrollmentPath, "FireTunnel Windows")) == 0;
+        RefreshSidebar();
         ReadStatus();
         _timer.Start();
     }
@@ -95,10 +110,11 @@ public sealed partial class MainWindow : Window
         Render(state);
     }
 
-    private bool IsTrust => ProtocolChoice.SelectedIndex == 1;
+    private bool IsTrust => _chosen is not null || ProtocolChoice.SelectedIndex == 1;
     private void ChangeProtocol(object sender, SelectionChangedEventArgs args)
     {
         if (TrustOptions is null || ProtocolBadge is null || ProxyHint is null) return;
+        if (Secret is null || ProtocolHint is null) return;
         Secret.Password = string.Empty;
         _validationHint = false;
         _previous = int.MinValue;
@@ -147,7 +163,12 @@ public sealed partial class MainWindow : Window
             ReadStatus();
             return;
         }
-        if (state is 3 or -9) return;
+        if (state is 3 or -9 || _managedStarting) return;
+        if (_chosen is Entry item)
+        {
+            StartManaged(item);
+            return;
+        }
         bool tt = IsTrust;
         string endpoint = Endpoint.Text.Trim();
         string key = tt ? Secret.Password : Secret.Password.Trim();
@@ -161,7 +182,7 @@ public sealed partial class MainWindow : Window
             StateBadge.Text = "НЕ ГОТОВО";
             StateHint.Text = tt ? "Нужны адрес с портом, имя пользователя и пароль."
                 : "Адрес должен включать порт, а ключ — ровно 64 символа 0–9 или A–F.";
-            StateDot.Fill = new SolidColorBrush(Color.FromArgb(255, 255, 188, 130));
+            ColorPower(-1);
             return;
         }
         int result;
@@ -211,23 +232,21 @@ public sealed partial class MainWindow : Window
             -7 => ("ОШИБКА", "Сбой TLS", "Проверь домен сертификата, свой SNI и доверенный CA."),
             -4 => ("ОШИБКА", "Нет соединения", "Проверь доступность сервера и повтори подключение."),
             -9 => ("ОШИБКА", "Ядро не найдено", "Распакуй архив целиком: рядом с FireTunnel.exe должна быть библиотека Rust."),
+            0 when _managedStarting => ("ЗАПУСК", "Проверяем профиль", "Связываемся с кабинетом перед подключением."),
+            _ when _chosen is not null => ("ОЖИДАНИЕ", "Подключиться", _chosen.Host),
             _ => ("ОЖИДАНИЕ", "Не подключено", "Укажи параметры, чтобы открыть зашифрованный канал.")
         };
         StateBadge.Text = label;
         StateTitle.Text = title;
         StateHint.Text = detail;
-        StateDot.Fill = new SolidColorBrush(state switch
-        {
-            2 => Color.FromArgb(255, 113, 234, 213),
-            1 or 3 => Color.FromArgb(255, 137, 191, 251),
-            < 0 => Color.FromArgb(255, 255, 188, 130),
-            _ => Color.FromArgb(255, 176, 188, 201)
-        });
-        bool editable = state <= 0;
+        ColorPower(state == 0 && _managedStarting ? 1 : state);
+        bool editable = state <= 0 && !_managedStarting;
         Endpoint.IsEnabled = Secret.IsEnabled = Advanced.IsEnabled = ProtocolChoice.IsEnabled = TrustUser.IsEnabled = editable;
-        ConnectButton.IsEnabled = state is not (3 or -9);
-        ButtonText.Text = state switch { 1 => "Отменить", 2 => "Отключиться", 3 => "Отключаемся…", _ => "Подключиться" };
-        ButtonGlyph.Glyph = state is 1 or 2 or 3 ? "\uE71A" : "\uE768";
+        ConnectButton.IsEnabled = state is not (3 or -9) && !_managedStarting;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ConnectButton,
+            state switch { 1 => "Отменить", 2 => "Отключиться", 3 => "Отключаемся", _ => "Подключиться" });
+        RecordState(state, title);
+        RefreshSidebar();
     }
 
     private async void CopyProxy(object sender, RoutedEventArgs args)

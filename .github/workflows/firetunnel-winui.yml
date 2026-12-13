@@ -62,7 +62,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          $zip = "FireTunnel-0.4.0-WinUI3-Windows-x64.zip"
+          $zip = "FireTunnel-0.5.0-WinUI3-Windows-x64.zip"
           Compress-Archive -Path "portable/*" -DestinationPath "artifacts/$zip" -CompressionLevel Optimal
           $hash = (Get-FileHash "artifacts/$zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $zip" | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii

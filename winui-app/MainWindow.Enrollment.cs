@@ -46,11 +46,13 @@ public sealed partial class MainWindow
 
     private async void OpenDashboard(object sender, RoutedEventArgs args)
     {
-        if (Shell.XamlRoot is null) return;
+        if (Shell.XamlRoot is null || _dashboardDialogOpen || _dialogOpen) return;
+        _dashboardDialogOpen = true;
         DashboardProfiles.IsEnabled = false;
         try
         {
             int initial = TryCore(() => DashboardNative.Init(EnrollmentPath, "FireTunnel Windows"));
+            _dashboardReady = initial == 0;
             var link = new PasswordBox
             {
                 Header = "Ссылка из кабинета",
@@ -91,7 +93,7 @@ public sealed partial class MainWindow
                 bool hasProfile = profiles.SelectedItem is Entry;
                 attach.IsEnabled = !busy && initial == 0;
                 refresh.IsEnabled = forget.IsEnabled = !busy && hasProfile;
-                dialog.IsPrimaryButtonEnabled = !busy && hasProfile && TryCore(Native.Status) <= 0;
+                dialog.IsPrimaryButtonEnabled = !busy && !_managedStarting && hasProfile && TryCore(Native.Status) <= 0;
             }
             void RenderDashboard()
             {
@@ -148,7 +150,7 @@ public sealed partial class MainWindow
             dialog.PrimaryButtonClick += (_, e) =>
             {
                 if (profiles.SelectedItem is not Entry p) { e.Cancel = true; return; }
-                int result = TryCore(() => DashboardNative.Profile(p.Id, 2, LocalPort));
+                int result = StartManaged(p);
                 Feedback(result, "Проверяю профиль и подключаюсь…");
                 // Keep the dialog until the enrollment request reports its outcome.
                 e.Cancel = true;
@@ -165,8 +167,10 @@ public sealed partial class MainWindow
             try { await dialog.ShowAsync(); }
             finally { timer.Stop(); link.Password = ""; }
         }
-        finally { DashboardProfiles.IsEnabled = true; }
+        finally { _dashboardDialogOpen = false; DashboardProfiles.IsEnabled = true; RefreshSidebar(); }
     }
+
+    private bool _dashboardDialogOpen;
 
     private static class DashboardNative
     {

@@ -8,16 +8,22 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls"/>
             </ResourceDictionary.MergedDictionaries>
-            <Color x:Key="SystemAccentColor">#FF71EAD5</Color>
-            <SolidColorBrush x:Key="Ink" Color="#FFF0F7FE" />
-            <SolidColorBrush x:Key="Muted" Color="#FFA6B8C6" />
-            <SolidColorBrush x:Key="Accent" Color="#FF71EAD5" />
-            <SolidColorBrush x:Key="Divider" Color="#263A6074" />
+            <Color x:Key="SystemAccentColor">#FF34D399</Color>
+            <SolidColorBrush x:Key="Ink" Color="#FFF4F4F5" />
+            <SolidColorBrush x:Key="Muted" Color="#FFA1A1AA" />
+            <SolidColorBrush x:Key="Accent" Color="#FF34D399" />
+            <SolidColorBrush x:Key="Divider" Color="#26FFFFFF" />
             <Style x:Key="SectionLabel" TargetType="TextBlock">
-                <Setter Property="Foreground" Value="{StaticResource Accent}" />
+                <Setter Property="Foreground" Value="{StaticResource Muted}" />
                 <Setter Property="FontSize" Value="11" />
                 <Setter Property="CharacterSpacing" Value="150" />
                 <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+            <Style x:Key="ToolbarButton" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="7" />
+                <Setter Property="CornerRadius" Value="5" />
             </Style>
             <Style x:Key="Meta" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{StaticResource Muted}" />
