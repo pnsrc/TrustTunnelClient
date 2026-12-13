@@ -135,7 +135,7 @@ public sealed partial class MainWindow : Window
         });
         bool editable = state <= 0;
         Endpoint.IsEnabled = Secret.IsEnabled = Context.IsEnabled = editable;
-        Connect.IsEnabled = state is not (3 or -9);
+        ConnectButton.IsEnabled = state is not (3 or -9);
         ButtonText.Text = state switch { 1 => "Отменить", 2 => "Отключиться", 3 => "Отключаемся…", _ => "Подключиться" };
         ButtonGlyph.Glyph = state is 1 or 2 or 3 ? "\uE71A" : "\uE768";
     }

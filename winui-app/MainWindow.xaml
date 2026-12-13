@@ -70,7 +70,7 @@
                             <TextBox x:Name="Context" Header="Контекст сервера (необязательно)" PlaceholderText="По умолчанию"
                                      MaxLength="2048" />
                         </controls:Expander>
-                        <Button x:Name="Connect" Click="ToggleConnection" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                        <Button x:Name="ConnectButton" Click="ToggleConnection" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                 MinHeight="52" CornerRadius="13" Padding="16,10" Background="#FF71EAD5" Foreground="#FF072921"
                                 BorderThickness="0" automation:AutomationProperties.AutomationId="Connect">
                             <Grid ColumnSpacing="10">
