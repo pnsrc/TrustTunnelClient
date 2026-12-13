@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -18,6 +19,9 @@ public sealed partial class MainWindow
     private double _layoutWidth = 1110;
     private double? _testLayoutWidth;
     private long _ticks;
+    private string _lastProbe = "";
+    private string _probedEndpoint = "";
+    private bool _probeBusy;
     private string _listSignature = "\0";
     private readonly Queue<string> _history = new();
     private readonly Stopwatch _session = new();
@@ -99,8 +103,10 @@ public sealed partial class MainWindow
             ShowProfile(null);
             return;
         }
+        string timing = _probeBusy ? " · проверка…" :
+            _probedEndpoint.Length > 0 && _probedEndpoint == Endpoint.Text.Trim() ? " · " + _lastProbe : "";
         var signature = string.Join("\n", entries.Select(x => x.Label + x.Id)) +
-                        $"/{_previous}/{_chosen?.Id}/{_activeManaged?.Id}/{_managedStarting}/{IsTrust}";
+                        $"/{_previous}/{_chosen?.Id}/{_activeManaged?.Id}/{_managedStarting}/{IsTrust}/{timing}";
         if (signature == _listSignature) return;
         _listSignature = signature;
 
@@ -122,12 +128,47 @@ public sealed partial class MainWindow
             button.Click += (_, _) => action();
             ProfileRows.Children.Add(button);
         }
-        Add("Ручной профиль", ProtocolChoice.SelectedIndex == 1 ? "TrustTunnel · HTTP/2" : "OpenFlux Direct",
+        Add("Ручной профиль", (ProtocolChoice.SelectedIndex == 1 ? "TrustTunnel · HTTP/2" : "OpenFlux Direct") + timing,
             _chosen is null, _activeManaged is null && _previous > 0 ? _previous : 0, () => ShowProfile(null));
         foreach (var e in entries)
             Add(string.IsNullOrWhiteSpace(e.Name) ? "Подписка FireTunnel" : e.Name, e.Host, _chosen?.Id == e.Id,
                 _activeManaged?.Id == e.Id && _previous > 0 ? _previous : _activeManaged?.Id == e.Id && _managedStarting ? 1 : 0,
                 () => ShowProfile(e));
+    }
+
+    private async void MeasureLatency(object sender, RoutedEventArgs args)
+    {
+        if (_probeBusy) return;
+        string target = Endpoint.Text.Trim();
+        string host = EndpointHost(target);
+        int colon = target.LastIndexOf(':');
+        if (colon < 1 || Uri.CheckHostName(host) == UriHostNameType.Unknown
+            || !ushort.TryParse(target[(colon + 1)..], out var port) || port == 0)
+        {
+            await ShowPanel("Задержка TCP", "В ручном профиле сначала укажи адрес сервера и порт.");
+            return;
+        }
+
+        _probeBusy = true;
+        RefreshSidebar();
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            using var client = new TcpClient();
+            var timer = Stopwatch.StartNew();
+            await client.ConnectAsync(host, port, timeout.Token);
+            _lastProbe = $"{Math.Max(1L, timer.ElapsedMilliseconds)} мс TCP";
+        }
+        catch (Exception ex) when (ex is SocketException or OperationCanceledException or ArgumentException)
+        {
+            _lastProbe = "нет ответа";
+        }
+        finally
+        {
+            _probedEndpoint = target;
+            _probeBusy = false;
+            RefreshSidebar();
+        }
     }
 
     private readonly Stopwatch _pending = new();

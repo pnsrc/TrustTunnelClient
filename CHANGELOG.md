@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- FireTunnel 0.5.0: restore the adaptive profile sidebar and circular connection control in the native macOS and Windows clients.
+
 - `nghttp2` is updated from `1.56.0` to `1.71.0`, which fixes CVE-2024-28182 (HTTP/2 CONTINUATION flood).
 
 ### Deprecated

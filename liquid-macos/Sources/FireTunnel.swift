@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Network
 import SwiftUI
 
 enum LinkState: Equatable {
@@ -43,10 +44,10 @@ enum LinkState: Equatable {
 
     var tint: Color {
         switch self {
-        case .idle: Color(red: 0.30, green: 0.77, blue: 1)
-        case .online: Color(red: 0.34, green: 1, blue: 0.79)
-        case .connecting, .stopping: Color(red: 0.50, green: 0.80, blue: 1)
-        case .failed: Color(red: 1, green: 0.58, blue: 0.62)
+        case .idle: .secondary
+        case .online: Color(red: 0.20, green: 0.82, blue: 0.57)
+        case .connecting, .stopping: .orange
+        case .failed: .red
         }
     }
     var action: String {
@@ -57,14 +58,7 @@ enum LinkState: Equatable {
         case .stopping: "Отключение…"
         }
     }
-    var symbol: String {
-        switch self {
-        case .idle: "bolt.shield"
-        case .connecting, .stopping: "bolt.horizontal.circle"
-        case .online: "checkmark.shield.fill"
-        case .failed: "exclamationmark.shield"
-        }
-    }
+
 }
 
 @MainActor final class TunnelModel: ObservableObject {
@@ -207,206 +201,506 @@ private struct NativeGlass: ViewModifier {
 }
 
 private struct DesignButton: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.80 : 1)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 
-private struct Starfield: View {
-    var body: some View {
-        Canvas { ctx, s in
-            let rows = Int(s.height / 26) + 1
-            let cols = Int(s.width / 26) + 1
-            for row in 0..<rows {
-                for col in 0..<cols {
-                    let opacity = ((row * 17 + col * 29) % 21 == 0) ? 0.33 : 0.12
-                    let point = CGRect(x: Double(col * 26 + 9), y: Double(row * 26 + 12), width: 1.4, height: 1.4)
-                    ctx.fill(Path(ellipseIn: point), with: .color(.cyan.opacity(opacity)))
-                }
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
+enum DashboardLayout {
+    static func isSplit(_ width: CGFloat) -> Bool { width >= 700 }
 }
 
-private struct Atmosphere: View {
-    var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                LinearGradient(colors: [Color(red: 0.022, green: 0.041, blue: 0.089),
-                                        Color(red: 0.036, green: 0.090, blue: 0.152),
-                                        Color(red: 0.026, green: 0.047, blue: 0.11)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                RadialGradient(colors: [Color(red: 0.08, green: 0.57, blue: 0.59).opacity(0.37), .clear],
-                               center: UnitPoint(x: 0.27, y: 0.46), startRadius: 10, endRadius: 375)
-                RadialGradient(colors: [Color(red: 0.34, green: 0.28, blue: 0.82).opacity(0.29), .clear],
-                               center: UnitPoint(x: 0.92, y: 0.08), startRadius: 20, endRadius: 460)
-                Starfield().opacity(geo.size.width < 850 ? 0.4 : 0.84)
-                LinearGradient(colors: [.clear, .black.opacity(0.37)], startPoint: .center, endPoint: .bottom)
-            }
+private enum DashboardTheme: String, CaseIterable, Identifiable {
+    case glass, dark, light
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .glass: "Стекло"
+        case .dark: "Тёмная"
+        case .light: "Светлая"
         }
-        .ignoresSafeArea()
     }
+
+    var scheme: ColorScheme { self == .light ? .light : .dark }
 }
 
-private struct Orb: View {
-    var link: LinkState
+private enum ProfileChoice: Hashable {
+    case manual
+    case managed(String)
+}
 
-    var body: some View {
-        ZStack {
-            Circle().fill(RadialGradient(colors: [link.tint.opacity(0.34), .clear], center: .center,
-                                        startRadius: 13, endRadius: 131))
-                .frame(width: 268, height: 268)
-            ForEach([268.0, 240.0, 213.0], id: \.self) { size in
-                Circle().strokeBorder(link.tint.opacity(0.14), lineWidth: 1)
-                    .frame(width: size, height: size)
-            }
-            Circle().trim(from: 0, to: 0.22)
-                .stroke(AngularGradient(colors: [.clear, link.tint.opacity(0.92), .white.opacity(0.85)],
-                                        center: .center, startAngle: .degrees(12), endAngle: .degrees(70)),
-                        style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .rotationEffect(.degrees(-40))
-                .frame(width: 239, height: 239)
-            Circle().fill(link.tint.opacity(0.92)).frame(width: 5, height: 5)
-                .shadow(color: link.tint, radius: 7).offset(x: -99, y: 89)
-            Circle().fill(.white.opacity(0.76)).frame(width: 3, height: 3)
-                .shadow(color: link.tint, radius: 7).offset(x: 86, y: -76)
-            Image(systemName: link.symbol)
-                .font(.system(size: 53, weight: .light))
-                .foregroundStyle(.white, link.tint)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 139, height: 139)
-                .modifier(NativeGlass(tint: link.tint.opacity(0.34), circle: true))
-                .overlay(Circle().strokeBorder(link.tint.opacity(0.19), lineWidth: 1))
-                .shadow(color: link.tint.opacity(0.22), radius: 23, x: 0, y: 6)
+private enum DashboardPanel: String, Identifiable {
+    case enrollment, settings, connections, logs
+    var id: String { rawValue }
+}
+
+private struct SessionEvent: Identifiable {
+    let id = UUID()
+    let time = Date()
+    let state: LinkState
+}
+
+/// Measures a single user-selected TCP handshake, not ICMP or VPN speed.
+@MainActor private final class EndpointProbe: ObservableObject {
+    @Published private(set) var result: String?
+    @Published private(set) var pending = false
+    private var connection: NWConnection?
+    private var timeout: Task<Void, Never>?
+    private var generation = UUID()
+
+    func measure(_ endpoint: String) {
+        clear()
+        let input = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let separator = input.lastIndex(of: ":"),
+              let number = UInt16(input[input.index(after: separator)...]),
+              number > 0, let port = NWEndpoint.Port(rawValue: number) else {
+            result = "Нужен адрес:порт"
+            return
         }
-        .accessibilityHidden(true)
+        let host = String(input[..<separator]).trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        guard !host.isEmpty, !host.utf8.contains(0) else {
+            result = "Нужен адрес:порт"
+            return
+        }
+
+        let ticket = generation
+        let start = ContinuousClock.now
+        let probe = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
+        connection = probe
+        pending = true
+        probe.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .ready:
+                let duration = (ContinuousClock.now - start).components
+                let milliseconds = Int(duration.seconds * 1000 + duration.attoseconds / 1_000_000_000_000_000)
+                Task { @MainActor in self?.finish("TCP \(max(1, milliseconds)) мс", ticket: ticket) }
+            case .failed:
+                Task { @MainActor in self?.finish("Нет ответа", ticket: ticket) }
+            default: break
+            }
+        }
+        probe.start(queue: .global(qos: .utility))
+        timeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            self?.finish("Нет ответа", ticket: ticket)
+        }
+    }
+
+    private func finish(_ message: String, ticket: UUID) {
+        guard generation == ticket else { return }
+        clear()
+        result = message
+    }
+
+    func clear() {
+        generation = UUID()
+        timeout?.cancel()
+        timeout = nil
+        connection?.cancel()
+        connection = nil
+        pending = false
+        result = nil
     }
 }
 
 struct Dashboard: View {
     @ObservedObject var model: TunnelModel
+    @StateObject private var enrollment = DashboardEnrollment()
+    @StateObject private var probe = EndpointProbe()
+    @AppStorage("dashboard-appearance") private var theme: DashboardTheme = .glass
     @State private var advanced = false
     @State private var copied = false
-    @StateObject private var enrollment = DashboardEnrollment()
-    @State private var showEnrollment = false
+    @State private var selected: ProfileChoice = .manual
+    @State private var activeChoice: ProfileChoice?
+    @State private var activeTitle = ""
+    @State private var compactDetail = false
+    @State private var panel: DashboardPanel?
+    @State private var sessionStart: Date?
+    @State private var events: [SessionEvent] = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let sky = Color(red: 0.44, green: 0.91, blue: 1.00)
-    private let secondary = Color(red: 0.64, green: 0.75, blue: 0.86)
+    private let sky = Color.accentColor
+    private let secondary = Color.secondary
     private let small = Font.system(size: 11, weight: .semibold, design: .monospaced)
-    private let timer = Timer.publish(every: 0.20, on: .main, in: .common).autoconnect()
+    private let timer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        ZStack {
-            Atmosphere()
+        GeometryReader { geo in
+            let wide = DashboardLayout.isSplit(geo.size.width)
             VStack(spacing: 0) {
-                banner
-                HStack(alignment: .center, spacing: 46) {
-                    hero.frame(maxWidth: .infinity)
-                    ScrollView(showsIndicators: false) { configuration.padding(.vertical, 12) }
-                        .frame(width: 346, height: model.isTrust ? 418 : 372)
+                banner(wide: wide)
+                Divider()
+                if wide {
+                    HStack(spacing: 0) {
+                        sidebar.frame(width: 278)
+                        Divider()
+                        detail
+                    }
+                } else if compactDetail {
+                    detail
+                } else {
+                    sidebar
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, 45)
-                bottomBar
+                Divider()
+                footer
+            }
+            .background {
+                if theme == .glass {
+                    Rectangle().fill(.ultraThinMaterial)
+                } else {
+                    Rectangle().fill(theme == .dark ? Color(white: 0.045) : Color(white: 0.96))
+                }
             }
         }
-        .frame(minWidth: 850, minHeight: 575)
-        .preferredColorScheme(.dark)
+        .ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: 400, minHeight: 480)
+        .preferredColorScheme(theme.scheme)
+        .environment(\.colorScheme, theme.scheme)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: compactDetail)
         .onAppear { enrollment.restoreIfPresent() }
+        .onDisappear { probe.clear() }
         .onReceive(timer) { _ in
             model.poll()
-            if showEnrollment { enrollment.poll() }
+            enrollment.poll()
         }
-        .sheet(isPresented: $showEnrollment) {
-            EnrollmentSheet(model: enrollment, tunnelBusy: model.networkState.busy)
+        .onChange(of: model.endpoint) { _, _ in probe.clear() }
+        .onChange(of: model.link) { _, state in
+            events.append(SessionEvent(state: state))
+            if events.count > 40 { events.removeFirst() }
+            if state == .online { sessionStart = .now }
+            else if !state.busy { sessionStart = nil }
         }
-    }
-
-    var banner: some View {
-        HStack(spacing: 11) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 11)
-                    .fill(LinearGradient(colors: [sky.opacity(0.24), .indigo.opacity(0.14)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                RoundedRectangle(cornerRadius: 11).strokeBorder(sky.opacity(0.33), lineWidth: 1)
-                Image(systemName: "bolt.circle.fill").font(.system(size: 20, weight: .light)).foregroundStyle(sky)
-            }.frame(width: 36, height: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("FireTunnel").font(.system(size: 18, weight: .semibold, design: .rounded)).foregroundStyle(.white)
-                Text("NATIVE DESKTOP").font(.system(size: 8, weight: .semibold, design: .monospaced))
-                    .tracking(2.1).foregroundStyle(secondary)
-            }
-            Spacer()
-            Button { showEnrollment = true } label: {
-                Label("Кабинет", systemImage: "person.crop.circle")
-                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .modifier(NativeGlass(tint: sky.opacity(0.13), interactive: true))
-            }.buttonStyle(DesignButton())
-            HStack(spacing: 7) {
-                Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(sky)
-                Text(model.isTrust ? "TRUSTTUNNEL / HTTP/2" : "OPENFLUX DIRECT").font(small).tracking(0.8)
-            }.foregroundStyle(.white.opacity(0.9)).padding(.horizontal, 14).padding(.vertical, 9)
-                .modifier(NativeGlass(tint: sky.opacity(0.14)))
-        }.padding(.horizontal, 33).padding(.top, 34).padding(.bottom, 11)
-    }
-
-    var hero: some View {
-        VStack(spacing: 8) {
-            Orb(link: model.link).frame(height: 236)
-            HStack(spacing: 7) {
-                Circle().fill(model.link.tint).frame(width: 6, height: 6)
-                    .shadow(color: model.link.tint.opacity(0.85), radius: 5)
-                Text(model.link == .online ? "ПРОКСИ АКТИВЕН" : "ЛОКАЛЬНЫЙ SOCKS5")
-                    .font(small).tracking(1.7)
-            }.foregroundStyle(model.link.tint)
-            Text(model.link.title)
-                .font(.system(size: 27, weight: .semibold, design: .rounded))
-                .minimumScaleFactor(0.60)
-                .lineLimit(1).foregroundStyle(.white)
-                .accessibilityAddTraits(.isHeader)
-            Text(model.link.detail)
-                .font(.system(size: 13))
-                .foregroundStyle(secondary).multilineTextAlignment(.center)
-                .frame(minHeight: 32)
-                .fixedSize(horizontal: false, vertical: true)
-            connectionControl.padding(.top, 7)
+        .onChange(of: enrollment.profiles.map(\.id)) { _, ids in
+            if case let .managed(id) = selected, !ids.contains(id) { selected = .manual }
         }
-        .padding(.bottom, 5)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: model.link)
-    }
-
-    @ViewBuilder var connectionControl: some View {
-        if #available(macOS 26, *) {
-            GlassEffectContainer(spacing: 15) { actionButton }
-        } else { actionButton }
-    }
-
-    var actionButton: some View {
-        Button(action: model.toggle) {
-            HStack(spacing: 10) {
-                if model.link.spinning {
-                    ProgressView().controlSize(.small).tint(.white)
-                } else {
-                    Image(systemName: model.link == .online ? "stop.fill" : "power")
-                        .font(.system(size: 15, weight: .semibold))
+        .sheet(item: $panel) { item in
+            switch item {
+            case .enrollment:
+                EnrollmentSheet(model: enrollment, tunnelBusy: model.networkState.busy) { profile in
+                    select(.managed(profile.id))
+                    activeChoice = .managed(profile.id)
+                    activeTitle = profile.name
                 }
-                Text(model.link.action).font(.system(size: 15, weight: .semibold))
+            case .settings:
+                panelFrame("Настройки") {
+                    Picker("Оформление", selection: $theme) {
+                        ForEach(DashboardTheme.allCases) { mode in Text(mode.name).tag(mode) }
+                    }.pickerStyle(.segmented)
+                    ScrollView { configuration.padding(1) }.frame(maxHeight: 415)
+                }
+            case .connections:
+                panelFrame("Соединение") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        LabeledContent("Состояние", value: model.link.title)
+                        if !activeTitle.isEmpty, model.networkState.busy {
+                            LabeledContent("Профиль", value: activeTitle)
+                        }
+                        LabeledContent("Режим", value: "Локальный SOCKS5 · TCP")
+                        LabeledContent("Адрес", value: "127.0.0.1:1081")
+                        if let sessionStart, model.networkState == .online {
+                            LabeledContent("Время соединения") { Text(sessionStart, style: .timer).monospacedDigit() }
+                        }
+                    }.font(.callout)
+                }
+            case .logs:
+                panelFrame("Журнал сеанса") {
+                    if events.isEmpty {
+                        Text("Здесь появятся изменения состояния подключения.").foregroundStyle(secondary)
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(events.reversed()) { event in
+                                    HStack(alignment: .top, spacing: 12) {
+                                        Text(event.time, style: .time).font(small).foregroundStyle(secondary)
+                                        Circle().fill(event.state.tint).frame(width: 6, height: 6).padding(.top, 4)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(event.state.title).font(.callout.weight(.medium))
+                                            if case .failed(let reason) = event.state {
+                                                Text(reason).font(.caption).foregroundStyle(secondary)
+                                            }
+                                        }
+                                        Spacer()
+                                    }
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.frame(height: 228)
+                    }
+                }
             }
-            .foregroundStyle(.white)
-            .frame(width: 194, height: 44)
-            .modifier(NativeGlass(tint: model.link.tint.opacity(0.45), interactive: true))
-            .contentShape(Capsule())
+        }
+    }
+
+    func panelFrame<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 17) {
+            HStack {
+                Text(title).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Закрыть") { panel = nil }.keyboardShortcut(.cancelAction)
+            }
+            content()
+        }
+        .padding(22)
+        .frame(width: 390)
+    }
+
+    func banner(wide: Bool) -> some View {
+        ZStack {
+            Text("FireTunnel").font(.system(size: 13, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+                .allowsHitTesting(false)
+            HStack(spacing: 6) {
+                if !wide && compactDetail {
+                    iconButton("chevron.left", title: "К профилям") { compactDetail = false }
+                }
+                Spacer()
+                iconButton("globe", title: "Соединение") { panel = .connections }
+                iconButton("text.alignleft", title: "Журнал сеанса") { panel = .logs }
+                iconButton("gearshape", title: "Настройки") { panel = .settings }
+            }
+            .padding(.leading, 86)
+            .padding(.trailing, 12)
+        }
+        .frame(height: 49)
+    }
+
+    func iconButton(_ symbol: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: 28, height: 28)
+                .contentShape(Circle())
         }
         .buttonStyle(DesignButton())
-        .disabled(model.networkState == .stopping)
-        .keyboardShortcut(.return, modifiers: [.command])
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    var sidebar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("ПРОФИЛИ").font(small).tracking(0.9).foregroundStyle(secondary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                iconButton("plus", title: "Привязать подписку") { panel = .enrollment }
+            }
+            ScrollView {
+                VStack(spacing: 6) {
+                    profileRow(.manual, title: "Ручной профиль", subtitle: manualAddress, timing: probe.result)
+                    ForEach(enrollment.profiles) { profile in
+                        profileRow(.managed(profile.id), title: profile.name, subtitle: profile.host)
+                    }
+                }.padding(1)
+            }
+            Divider()
+            HStack {
+                Button { panel = .enrollment } label: {
+                    Label("Кабинет", systemImage: "person.crop.circle")
+                }.help("Привязать, обновить или удалить локальный профиль")
+                Spacer()
+                Button { probe.measure(model.endpoint) } label: {
+                    if probe.pending {
+                        ProgressView().controlSize(.small).frame(width: 23, height: 16)
+                    } else {
+                        Image(systemName: "waveform.path")
+                    }
+                }
+                .disabled(probe.pending || model.endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Измерить TCP до ручного сервера")
+                .accessibilityLabel("Замер TCP ручного профиля")
+            }.font(.system(size: 12, weight: .medium))
+        }
+        .padding(13)
+        .background(.primary.opacity(theme == .light ? 0.035 : 0.028))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    var manualAddress: String {
+        model.endpoint.isEmpty ? "Настроить сервер" : model.endpoint
+    }
+
+    private func profileRow(_ choice: ProfileChoice, title: String, subtitle: String, timing: String? = nil) -> some View {
+        let isSelected = selected == choice
+        let isActive = activeChoice == choice && model.networkState.busy
+        let tint = isActive ? model.link.tint : .secondary
+        return Button {
+            select(choice)
+        } label: {
+            HStack(spacing: 9) {
+                Circle().fill(tint.opacity(isActive ? 1 : 0.45)).frame(width: 7, height: 7)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(subtitle).font(.system(size: 10, design: .monospaced)).foregroundStyle(secondary).lineLimit(1)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if let timing {
+                    Text(timing).font(.system(size: 9, design: .monospaced)).foregroundStyle(secondary)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                }
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(secondary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(isActive ? tint.opacity(0.12) : .primary.opacity(isSelected ? 0.065 : 0),
+                        in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(isActive ? tint.opacity(0.35) : .primary.opacity(isSelected ? 0.10 : 0), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }.buttonStyle(DesignButton())
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    private func select(_ choice: ProfileChoice) {
+        if selected != choice && !model.networkState.busy { model.dismissErrorOnEdit() }
+        selected = choice
+        if case .managed(let id) = choice { enrollment.selected = id }
+        compactDetail = true
+    }
+
+    private var currentProfile: ManagedProfile? {
+        guard case let .managed(id) = selected else { return nil }
+        return enrollment.profiles.first(where: { $0.id == id })
+    }
+
+    private var differentActiveProfile: Bool {
+        model.networkState.busy && activeChoice != nil && selected != activeChoice
+    }
+
+    private var visibleState: LinkState {
+        if differentActiveProfile || (activeChoice != nil && selected != activeChoice) { return .idle }
+        if case .managed = selected, enrollment.busy, activeChoice == selected, !model.networkState.busy {
+            return .connecting
+        }
+        return model.link
+    }
+
+    var detail: some View {
+        let state = visibleState
+        return ScrollView {
+            VStack(spacing: 17) {
+                Button(action: toggle) {
+                    ZStack {
+                        Circle().fill(state.tint.opacity(state == .idle ? 0.035 : 0.11))
+                        if theme == .glass {
+                            Image(systemName: "power")
+                                .font(.system(size: 47, weight: .light))
+                                .foregroundStyle(state.tint)
+                                .frame(width: 142, height: 142)
+                                .modifier(NativeGlass(tint: state.tint.opacity(0.12), interactive: true, circle: true))
+                        } else {
+                            Image(systemName: "power").font(.system(size: 47, weight: .light))
+                                .foregroundStyle(state.tint)
+                        }
+                        Circle().strokeBorder(state.tint.opacity(state == .idle ? 0.40 : 0.75), lineWidth: 1.5)
+                        if state.spinning {
+                            ProgressView().controlSize(.mini).tint(state.tint).offset(y: 46)
+                        }
+                    }
+                    .frame(width: 142, height: 142)
+                    .shadow(color: state == .online ? state.tint.opacity(0.27) : .clear, radius: 25)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(DesignButton())
+                .disabled(differentActiveProfile || state == .stopping ||
+                          (currentProfile != nil && enrollment.busy && !model.networkState.busy))
+                .keyboardShortcut(.return, modifiers: [.command])
+                .accessibilityLabel(state.action)
+                .help(state.action)
+
+                VStack(spacing: 6) {
+                    Text(state.title).font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(state == .idle ? .primary : state.tint)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(currentProfile?.host ?? manualAddress)
+                        .font(.system(size: 11, design: .monospaced)).foregroundStyle(secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                    if differentActiveProfile, let activeChoice {
+                        Button("Перейти к активному профилю") { select(activeChoice) }
+                            .buttonStyle(.link)
+                    } else if case .failed(let reason) = state {
+                        Text(reason).font(.callout).foregroundStyle(secondary)
+                    } else if case .managed = selected, !enrollment.note.isEmpty {
+                        Text(enrollment.note).font(.caption).foregroundStyle(secondary)
+                    }
+                }.multilineTextAlignment(.center)
+
+                if state == .online, let sessionStart {
+                    VStack(spacing: 7) {
+                        LabeledContent("Время соединения") { Text(sessionStart, style: .timer).monospacedDigit() }
+                        LabeledContent("Локальный SOCKS5", value: "127.0.0.1:1081")
+                    }.font(.callout).padding(10)
+                        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("ПРОФИЛЬ").font(small).tracking(0.9).foregroundStyle(secondary)
+                    if let profile = currentProfile {
+                        LabeledContent("Название", value: profile.name)
+                        LabeledContent("Сервер кабинета", value: profile.host)
+                        LabeledContent("Протокол", value: "TrustTunnel / HTTP/2")
+                        Button("Открыть кабинет") { panel = .enrollment }.buttonStyle(.link)
+                    } else {
+                        LabeledContent("Сервер", value: model.endpoint.isEmpty ? "Не указан" : model.endpoint)
+                        LabeledContent("Протокол", value: model.isTrust ? "TrustTunnel / HTTP/2" : "OpenFlux Direct")
+                        Button("Настроить профиль") { panel = .settings }.buttonStyle(.link)
+                    }
+                }.font(.callout).padding(13)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.primary.opacity(0.042), in: RoundedRectangle(cornerRadius: 10))
+            }
+            .frame(maxWidth: 340)
+            .padding(.horizontal, 24)
+            .padding(.top, 33)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: state)
+    }
+
+    private func toggle() {
+        if model.networkState.busy { model.toggle(); return }
+        if let profile = currentProfile {
+            guard !enrollment.busy else { return }
+            activeChoice = .managed(profile.id)
+            activeTitle = profile.name
+            enrollment.selected = profile.id
+            enrollment.operate(2)
+        } else {
+            activeChoice = .manual
+            activeTitle = "Ручной профиль"
+            model.toggle()
+        }
+    }
+
+    var footer: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.triangle.branch")
+            Text("SOCKS5 · Не системный VPN").lineLimit(1)
+            Spacer()
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString("127.0.0.1:1081", forType: .string)
+                copied = true
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2))
+                    copied = false
+                }
+            } label: {
+                Label(copied ? "Скопировано" : "127.0.0.1:1081",
+                      systemImage: copied ? "checkmark" : "document.on.document").font(small)
+            }.buttonStyle(.borderless)
+                .help("Скопировать адрес SOCKS5")
+                .accessibilityLabel("Скопировать адрес SOCKS5")
+        }
+        .font(.system(size: 11)).foregroundStyle(secondary)
+        .padding(.horizontal, 13).padding(.vertical, 8)
     }
 
     var configuration: some View {
@@ -414,7 +708,7 @@ struct Dashboard: View {
             HStack(spacing: 9) {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 15, weight: .semibold)).foregroundStyle(sky)
-                Text("Подключение").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                Text("Ручной профиль").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
                 Spacer()
             }.accessibilityAddTraits(.isHeader)
             Text(model.isTrust ? "Укажи адрес и учётные данные TrustTunnel." : "Возьми адрес и ключ из настроек своего сервера OpenFlux.")
@@ -475,17 +769,11 @@ struct Dashboard: View {
         }
         .disabled(model.networkState.busy)
         .padding(23)
-        .background {
-            RoundedRectangle(cornerRadius: 23)
-                .fill(Color(red: 0.081, green: 0.141, blue: 0.232).opacity(0.86))
-        }
+        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 16))
         .overlay {
-            RoundedRectangle(cornerRadius: 23)
-                .strokeBorder(LinearGradient(colors: [sky.opacity(0.22), .white.opacity(0.04), .white.opacity(0.12)],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.08), lineWidth: 1)
                 .allowsHitTesting(false)
         }
-        .shadow(color: .black.opacity(0.36), radius: 24, x: 0, y: 14)
     }
 
     func input<F: View>(_ label: String, icon: String, @ViewBuilder content: () -> F) -> some View {
@@ -495,41 +783,13 @@ struct Dashboard: View {
             HStack(spacing: 10) {
                 Image(systemName: icon).foregroundStyle(sky.opacity(0.72)).frame(width: 18)
                 content().font(.system(size: 13, weight: .regular, design: .monospaced))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
             }.padding(.horizontal, 12).frame(height: 39)
-                .background(.black.opacity(0.21), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
+                .background(.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
         }
     }
 
-    var bottomBar: some View {
-        HStack(spacing: 13) {
-            HStack(spacing: 7) {
-                Image(systemName: "arrow.triangle.branch").foregroundStyle(sky.opacity(0.83))
-                Text(model.isTrust ? "TCP · DNS через сервер" : "TCP/IPv4").font(small).foregroundStyle(.white.opacity(0.85))
-            }
-            Rectangle().fill(.white.opacity(0.17)).frame(width: 1, height: 13)
-            Text("Не системный VPN").font(.system(size: 11)).foregroundStyle(secondary)
-            Spacer()
-            Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString("127.0.0.1:1081", forType: .string)
-                copied = true
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(2))
-                    copied = false
-                }
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: copied ? "checkmark" : "document.on.document")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text(copied ? "Скопировано" : "127.0.0.1:1081").font(small)
-                }.foregroundStyle(sky).padding(.horizontal, 11).padding(.vertical, 6)
-                    .background(sky.opacity(0.08), in: Capsule())
-                    .overlay(Capsule().strokeBorder(sky.opacity(0.18), lineWidth: 1).allowsHitTesting(false))
-            }.buttonStyle(DesignButton()).accessibilityLabel("Скопировать адрес SOCKS5")
-        }.padding(.horizontal, 34).padding(.bottom, 17).padding(.top, 11)
-    }
 }
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -540,17 +800,16 @@ struct Dashboard: View {
         let args = CommandLine.arguments
         if args.contains("--trusttunnel") { model.isTrust = true }
         let view = NSHostingView(rootView: Dashboard(model: model))
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 930, height: 607),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 864, height: 622),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "FireTunnel"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.appearance = NSAppearance(named: .darkAqua)
         window.toolbar = nil
         window.isMovableByWindowBackground = true
-        window.backgroundColor = NSColor(red: 0.025, green: 0.052, blue: 0.096, alpha: 1)
-        window.contentMinSize = NSSize(width: 850, height: 575)
+        window.backgroundColor = .windowBackgroundColor
+        window.contentMinSize = NSSize(width: 400, height: 480)
         window.contentView = view
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -558,11 +817,17 @@ struct Dashboard: View {
         if args.contains("--smoke-test") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
                 self.verifyWindow()
+                guard DashboardLayout.isSplit(self.window.contentView?.bounds.width ?? 0) else { exit(4) }
+                self.window.setContentSize(NSSize(width: 420, height: 560))
+                self.window.contentView?.layoutSubtreeIfNeeded()
+                self.verifyWindow()
+                guard !DashboardLayout.isSplit(self.window.contentView?.bounds.width ?? 0) else { exit(5) }
                 print("FIRETUNNEL_LIQUID_GLASS_WINDOW_OK")
                 fflush(stdout)
                 NSApp.terminate(nil)
             }
         } else if let i = args.firstIndex(of: "--capture"), args.indices.contains(i+1) {
+            if args.contains("--narrow") { window.setContentSize(NSSize(width: 420, height: 560)) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 self.verifyWindow()
                 self.capture(path: args[i+1])
@@ -572,7 +837,7 @@ struct Dashboard: View {
     }
 
     private func verifyWindow() {
-        guard window.isVisible, window.contentView?.bounds.width ?? 0 >= 850,
+        guard window.isVisible, window.contentView?.bounds.width ?? 0 >= 400,
               ft_status() == 0,
               ft_start_trusttunnel(nil, nil, nil, nil, nil, nil, 1081) == -1,
               ft_enroll_snapshot(nil, 0) > 0 else {

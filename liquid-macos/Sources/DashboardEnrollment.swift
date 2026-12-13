@@ -89,6 +89,7 @@ private struct DashboardSnapshot: Decodable {
 struct EnrollmentSheet: View {
     @ObservedObject var model: DashboardEnrollment
     let tunnelBusy: Bool
+    let willConnect: (ManagedProfile) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -113,7 +114,10 @@ struct EnrollmentSheet: View {
                 Button("Обновить") { model.operate(0) }
                 Button("Удалить локально") { model.operate(1) }
                 Spacer()
-                Button("Подключить") { model.operate(2) }.disabled(tunnelBusy)
+                Button("Подключить") {
+                    if let profile = model.profiles.first(where: { $0.id == model.selected }) { willConnect(profile) }
+                    model.operate(2)
+                }.disabled(tunnelBusy)
             }
             .disabled(model.busy || model.selected.isEmpty)
             HStack(spacing: 8) {

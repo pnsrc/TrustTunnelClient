@@ -29,11 +29,16 @@
                     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                     <Grid Margin="3,0,0,12">
                         <TextBlock Text="ПРОФИЛИ" Style="{StaticResource SectionLabel}" VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="2">
+                            <Button Style="{StaticResource ToolbarButton}" Click="MeasureLatency" ToolTipService.ToolTip="Измерить время TCP до адреса ручного профиля" automation:AutomationProperties.Name="Проверить задержку TCP">
+                                <FontIcon Glyph="&#xE9D9;" FontSize="14" />
+                            </Button>
                         <Button x:Name="DashboardProfiles" Style="{StaticResource ToolbarButton}" HorizontalAlignment="Right"
                                 Click="OpenDashboard" ToolTipService.ToolTip="Кабинет: добавить или обновить подписку"
                                 automation:AutomationProperties.Name="Кабинет" automation:AutomationProperties.AutomationId="DashboardProfiles">
                             <FontIcon Glyph="&#xE710;" FontSize="14" />
                         </Button>
+                        </StackPanel>
                     </Grid>
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel x:Name="ProfileRows" Spacing="5" />
