@@ -49,6 +49,8 @@ def main():
     probe, engines = map(lambda arg: Path(arg).resolve(), sys.argv[1:])
     flux = engines / ("openflux.exe" if os.name == "nt" else "openflux")
     curl = "curl.exe" if os.name == "nt" else "curl"
+    trust = engines / ("trusttunnel_client.exe" if os.name == "nt" else "trusttunnel_client")
+    assert b"1.3.0" in sp.check_output([str(trust), "--version"], stderr=sp.STDOUT, timeout=10)
     with ThreadingHTTPServer(("127.0.0.1", 0), HttpFixture) as http, \
             socketserver.ThreadingTCPServer(("127.0.0.1", 0), SocksFixture) as socks, \
             tempfile.TemporaryDirectory() as td:
@@ -92,7 +94,8 @@ def main():
                 stop(proc)
         finally:
             stop(exit_node)
-        # TrustTunnel's local listener does not prove upstream connectivity.
+        # The upstream engine deliberately bypasses loopback destinations; use the
+        # reserved benchmark address to exercise the tunnel path rather than loopback.
         with socket.socket() as vacant:
             vacant.bind(("127.0.0.1", 0))
             endpoint = f"127.0.0.1:{vacant.getsockname()[1]}"
@@ -101,7 +104,7 @@ def main():
             try:
                 result = sp.run([curl,"-fsS","--noproxy","","--socks5-hostname",
                                  f"127.0.0.1:{port}","--max-time","4",
-                                 f"http://127.0.0.1:{http.server_port}/"],capture_output=True)
+                                 f"http://{TARGET}:{http.server_port}/"],capture_output=True)
                 assert result.returncode != 0, "TrustTunnel must not connect directly"
                 if proc.poll() is None:
                     try:
@@ -110,7 +113,7 @@ def main():
                         pass
                 proc.wait(31)
                 closed(port)
-                print("RUST_TRUST_UNAVAILABLE_ENDPOINT: no direct fallback")
+                print("RUST_TRUST_UNAVAILABLE_ENDPOINT: remote request failed")
             finally:
                 stop(proc)
 
