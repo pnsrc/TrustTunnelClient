@@ -1,3 +1,4 @@
+mod desktop_ffi;
 mod relay;
 mod wire;
 
@@ -14,11 +15,20 @@ pub struct Tunnel {
 }
 impl Tunnel {
     pub fn connect(exit: &str, port: u16, secret: &[u8], context: &str) -> io::Result<Self> {
+        Self::connect_cancellable(exit, port, secret, context, &AtomicBool::new(false))
+    }
+    fn connect_cancellable(
+        exit: &str,
+        port: u16,
+        secret: &[u8],
+        context: &str,
+        stop: &AtomicBool,
+    ) -> io::Result<Self> {
         if context.len() > 4096 || exit.len() > 300 {
             return Err(io::Error::other("Input too long"));
         }
         let listener = TcpListener::bind(relay::localhost(port))?;
-        let carrier = wire::Wire::connect(exit, secret, context)?;
+        let carrier = wire::Wire::connect(exit, secret, context, stop)?;
         Ok(Self { listener, carrier })
     }
     pub fn local_addr(&self) -> io::Result<std::net::SocketAddr> {

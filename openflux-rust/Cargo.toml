@@ -5,6 +5,9 @@ edition = "2024"
 publish = false
 license = "GPL-3.0-or-later"
 
+[lib]
+crate-type = ["rlib", "cdylib", "staticlib"]
+
 [dependencies]
 aes-gcm = "0.10"
 getrandom = "0.4"
