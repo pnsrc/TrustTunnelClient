@@ -1,0 +1,61 @@
+name: FireTunnel WinUI 3
+on:
+  push:
+    branches: ['desktop-winui-rust', 'firetunnel-native-ui']
+    paths: ['winui-app/**', 'openflux-rust/**', '.github/workflows/firetunnel-winui.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-2025
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build and verify Rust core
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 test --locked --manifest-path openflux-rust/Cargo.toml --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 build --locked --release --manifest-path openflux-rust/Cargo.toml --lib
+      - name: Publish self-contained Windows x64 WinUI app
+        shell: pwsh
+        run: |
+          $rust = (Resolve-Path "openflux-rust/target/release/openflux_rust.dll").Path
+          dotnet publish winui-app/FireTunnel.WinUI.csproj --configuration Release --runtime win-x64 -p:Platform=x64 -p:RustCore="$rust" --self-contained true --output portable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item winui-app/README.md,openflux-rust/LICENSE portable
+          if (!(Test-Path portable/openflux_rust.dll)) { throw "Rust DLL was not published" }
+      - name: Check native UI and Rust ABI
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath (Resolve-Path "portable/FireTunnel.exe") -ArgumentList --smoke-test -PassThru
+          if (!$proc.WaitForExit(30000)) { $proc.Kill(); throw "WinUI startup timed out" }
+          if ($proc.ExitCode -ne 0) { throw "WinUI smoke failed: $($proc.ExitCode)" }
+      - name: Capture the actual WinUI window
+        shell: pwsh
+        run: ./winui-app/capture.ps1 -Executable portable/FireTunnel.exe
+      - name: Pack release and checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          $zip = "FireTunnel-WinUI3-Windows-x64.zip"
+          Compress-Archive -Path "portable/*" -DestinationPath "artifacts/$zip" -CompressionLevel Optimal
+          $hash = (Get-FileHash "artifacts/$zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zip" | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FireTunnel-WinUI3-Windows-x64
+          path: |
+            artifacts/*
+            screens/*.png
+          if-no-files-found: error
