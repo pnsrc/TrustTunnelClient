@@ -14,6 +14,8 @@
 #import <ifaddrs.h>
 #import <os/log.h>
 
+#import <mutex>
+
 static ag::Logger g_logger("VPN_CLIENT");
 
 NS_ASSUME_NONNULL_BEGIN
@@ -46,11 +48,14 @@ static ag::SocketAddress get_interface_address(const char *if_name, int family) 
 static bool protectSocket(ag::SocketProtectEvent *event) {
     char if_name[IF_NAMESIZE] = "not set";
     uint32_t idx = ag::vpn_network_manager_get_outbound_interface();
-    if_indextoname(idx, if_name);
+    if (idx != 0 && !if_indextoname(idx, if_name)) {
+        dbglog(g_logger, "Failed to resolve outbound interface index {}: {}", idx, strerror(errno));
+        return false;
+    }
     dbglog(g_logger, "Setting outbound interface for connection to {} to {} ({})", ag::SocketAddress{event->peer}, idx,
            ag::safe_to_string_view(if_name));
     if (idx == 0) {
-        return false;
+        return !ag::vpn_network_manager_get_tunnel_active();
     }
     if (event->peer->sa_family == AF_INET) {
         if (setsockopt(event->fd, IPPROTO_IP, IP_BOUND_IF, &idx, sizeof(idx)) != 0) {
@@ -150,6 +155,7 @@ static void NSData_VpnPacket_destructor(void *arg, uint8_t *) {
 }
 
 @interface VpnClient () {
+    std::mutex _native_client_mutex;
     std::unique_ptr<ag::TrustTunnelClient> _native_client;
     std::unique_ptr<ag::AutoNetworkMonitor> _network_monitor;
     NEPacketTunnelFlow *_tunnelFlow;
@@ -173,6 +179,7 @@ static void NSData_VpnPacket_destructor(void *arg, uint8_t *) {
         };
     }
 
+    std::lock_guard lock(_native_client_mutex);
     return _native_client->process_client_packets(nativePackets);
 }
 
@@ -231,7 +238,12 @@ static void NSData_VpnPacket_destructor(void *arg, uint8_t *) {
         }
 
         self->_native_client = std::make_unique<ag::TrustTunnelClient>(std::move(*trusttunnel_config), std::move(callbacks));
-        self->_network_monitor = std::make_unique<ag::AutoNetworkMonitor>(self->_native_client.get(), std::move(bound_if));
+        self->_network_monitor = std::make_unique<ag::AutoNetworkMonitor>(
+                [mutex = &self->_native_client_mutex, client = self->_native_client.get()](ag::VpnNetworkState state) {
+                    std::lock_guard lock(*mutex);
+                    client->notify_network_change(state);
+                },
+                std::move(bound_if));
         if (!self->_network_monitor->start()) {
             errlog(g_logger, "Failed to start network monitor");
             return nil;
@@ -245,14 +257,20 @@ static void NSData_VpnPacket_destructor(void *arg, uint8_t *) {
     _network_monitor = nullptr;
 }
 
-- (bool)start:(NEPacketTunnelFlow *)tunnelFlow {
+- (bool)start:(NEPacketTunnelFlow *)tunnelFlow fallIntoRecovery:(BOOL)fallIntoRecovery {
     _tunnelFlow = tunnelFlow;
     __weak typeof(self) weakSelf = self;
 
-    auto error = _native_client->connect(ag::TrustTunnelClient::UseProcessPackets{});
-    if (error) {
-        errlog(g_logger, "Failed to connect: {}", error->pretty_str());
-        return  false;
+    {
+        std::lock_guard lock(_native_client_mutex);
+        ag::TrustTunnelClient::ConnectOptions options{
+            .fall_into_recovery = static_cast<bool>(fallIntoRecovery),
+        };
+        auto error = _native_client->connect(ag::TrustTunnelClient::UseProcessPackets{}, options);
+        if (error) {
+            errlog(g_logger, "Failed to connect: {}", error->pretty_str());
+            return  false;
+        }
     }
     _readPacketsHandler = ^(NSArray<NSData *> *packets, NSArray<NSNumber *> *protocols) {
         __strong typeof(self) strongSelf = weakSelf;
@@ -269,13 +287,16 @@ static void NSData_VpnPacket_destructor(void *arg, uint8_t *) {
 }
 
 - (bool)stop {
+    std::lock_guard lock(_native_client_mutex);
     return _native_client->disconnect();
 }
 
 - (void)notify_sleep {
+    std::lock_guard lock(_native_client_mutex);
     _native_client->notify_sleep();
 }
 - (void)notify_wake {
+    std::lock_guard lock(_native_client_mutex);
     _native_client->notify_wake();
 }
 

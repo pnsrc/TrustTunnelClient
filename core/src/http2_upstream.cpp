@@ -380,7 +380,7 @@ void Http2Upstream::net_handler(void *arg, TcpSocketEvent what, void *data) {
     case TCP_SOCKET_EVENT_READABLE: {
         constexpr size_t READ_BUDGET = 64;
         TcpSocket *socket = upstream->m_socket.get();
-        for (size_t i = 0; i < READ_BUDGET && tcp_socket_is_read_enabled(socket); ++i) {
+        for (size_t i = 0; i < READ_BUDGET; ++i) {
             tcp_socket::PeekResult result = tcp_socket_peek(socket);
             if (std::holds_alternative<tcp_socket::NoData>(result)) {
                 break;
@@ -389,6 +389,12 @@ void Http2Upstream::net_handler(void *arg, TcpSocketEvent what, void *data) {
             if (std::holds_alternative<tcp_socket::Eof>(result)) {
                 log_upstream(upstream, dbg, "Got EOF from endpoint");
                 upstream->close_session_inner(std::nullopt);
+                break;
+            }
+
+            // A pending EOF is handled above: reads may be disabled with nothing guaranteed
+            // to re-enable them, so the EOF must not be gated on that.
+            if (!tcp_socket_is_read_enabled(socket)) {
                 break;
             }
 
@@ -424,10 +430,13 @@ void Http2Upstream::net_handler(void *arg, TcpSocketEvent what, void *data) {
     case TCP_SOCKET_EVENT_ERROR: {
         const VpnError *sock_event = (VpnError *) data;
 
-        if (upstream->m_cert_verify_failed) {
+        if (upstream->m_cert_verify_error) {
             log_upstream(upstream, warn, "Error on HTTP session socket (certificate verification failed): {} ({})",
                     sock_event->text, sock_event->code);
-            upstream->close_session_inner(VpnError{VPN_EC_CERTIFICATE_VERIFICATION_FAILED, sock_event->text});
+            int errc = (upstream->m_cert_verify_error == VPN_VCR_CERT_NOT_YET_VALID)
+                    ? VPN_EC_CERTIFICATE_NOT_YET_VALID
+                    : VPN_EC_CERTIFICATE_VERIFICATION_FAILED;
+            upstream->close_session_inner(VpnError{errc, sock_event->text});
         } else {
             log_upstream(upstream, dbg, "Error on HTTP session socket: {} ({})", sock_event->text, sock_event->code);
             upstream->close_session_inner(VpnError{VPN_EC_ERROR, sock_event->text});
@@ -472,6 +481,9 @@ void Http2Upstream::net_handler(void *arg, TcpSocketEvent what, void *data) {
 bool Http2Upstream::open_session(std::optional<Millis> timeout) {
     log_upstream(this, trace, "...");
 
+    // Reset state
+    m_cert_verify_error.reset();
+
     const vpn_client::EndpointConnectionConfig *config = &this->vpn->upstream_config;
 
     TcpSocketParameters sock_params = {
@@ -512,9 +524,12 @@ bool Http2Upstream::open_session(std::optional<Millis> timeout) {
     U8View client_random_data{config->endpoint->tls_client_random.data, config->endpoint->tls_client_random.size};
     U8View client_random_mask{
             config->endpoint->tls_client_random_mask.data, config->endpoint->tls_client_random_mask.size};
+    U8View client_random_auth_key{
+            config->endpoint->tls_client_random_auth_key.data, config->endpoint->tls_client_random_auth_key.size};
     SslPtr ssl;
     if (auto r = make_ssl(verify_callback, this, {TCP_TLS_ALPN_PROTOS, std::size(TCP_TLS_ALPN_PROTOS)},
-                config->endpoint->name, /*quic*/ MSPT_TLS, endpoint_data, client_random_data, client_random_mask);
+                config->endpoint->name, /*quic*/ MSPT_TLS, endpoint_data, client_random_data, client_random_mask,
+                client_random_auth_key, to_tls_client_profile(config->endpoint->tls_profile));
             std::holds_alternative<SslPtr>(r)) {
         ssl = std::move(std::get<SslPtr>(r));
     } else {
@@ -525,7 +540,7 @@ bool Http2Upstream::open_session(std::optional<Millis> timeout) {
     SocketAddress sa_peer(config->endpoint->address);
     TcpSocketConnectParameters param = {
             .peer = &sa_peer,
-            .ssl = ssl.release(),
+            .ssl = ssl.get(),
             .anti_dpi = config->anti_dpi,
     };
 
@@ -533,6 +548,9 @@ bool Http2Upstream::open_session(std::optional<Millis> timeout) {
     if (error.code != 0) {
         log_upstream(this, err, "Failed to connect to endpoint: {} ({})", safe_to_string_view(error.text), error.code);
         m_socket.reset();
+    } else {
+        // NOLINTNEXTLINE(bugprone-unused-return-value)
+        (void) ssl.release(); // Now owned by the socket
     }
 
     return error.code == 0;
@@ -819,9 +837,10 @@ void Http2Upstream::complete_read(void *arg, TaskId) {
 
 int Http2Upstream::verify_callback(X509_STORE_CTX *store_ctx, void *arg) {
     auto *self = (Http2Upstream *) arg;
-    auto [ret, host_name, cert, chain] = verify_endpoint_cert(store_ctx, self->vpn);
-    self->m_cert_verify_failed = (ret != 1);
+    auto [ret, host_name, cert, chain, handler_result] = verify_endpoint_cert(store_ctx, self->vpn);
+    self->m_cert_verify_error.reset();
     if (ret != 1) {
+        self->m_cert_verify_error = handler_result;
         log_upstream(self, warn, "HTTP/2 certificate verification failed for host '{}'", host_name);
         log_upstream(self, warn, "  {}", ag::tls::get_cert_diagnostic_info(cert, chain));
     }

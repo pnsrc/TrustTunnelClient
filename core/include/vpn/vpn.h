@@ -37,12 +37,20 @@ static constexpr int VPN_DEFAULT_CONN_MEMORY_BUFFER_THRESHOLD = DEFAULT_CONNECTI
 static constexpr int VPN_DEFAULT_RECOVERY_LOCATION_UPDATE_PERIOD_MS = 10 * 1000;
 static constexpr int VPN_DEFAULT_INITIAL_RECOVERY_INTERVAL_MS = 1 * 1000;
 static constexpr int VPN_DEFAULT_CONNECT_ATTEMPTS_NUM = 5;
+/** Default maximum number of parallel HTTP/2 sessions with the VPN endpoint */
+static constexpr uint32_t VPN_DEFAULT_HTTP2_SESSIONS_NUM = 3;
+/** Largest accepted maximum number of parallel HTTP/2 sessions; a larger value is reduced to it */
+static constexpr uint32_t VPN_MAX_HTTP2_SESSIONS_NUM = 16;
+/** Connection count per HTTP/2 session at which a new session will be opened */
+static constexpr uint32_t VPN_HTTP2_SESSION_CONNECTIONS_THRESHOLD = 8;
 static constexpr int VPN_DEFAULT_FALLBACK_CONNECT_DELAY_MS = 1 * 1000;
 static constexpr int VPN_DEFAULT_POSTPONEMENT_WINDOW_MS = 3 * 1000; // how long after recovery starts connections are postponed instead of bypassed
 // clang-format on
 
 static const float VPN_DEFAULT_RECOVERY_BACKOFF_RATE = 1.3f;
-static const int VPN_SKIP_VERIFICATION_FLAG = 100;
+// Chosen so that together with default backoff rate and default initial delay,
+// the client will spend <= 60 seconds trying to recover.
+static const uint32_t VPN_DEFAULT_RECOVERY_ATTEMPTS = 30;
 
 typedef enum {
     VPN_EC_NOERROR, // Depending on context may mean successful operation status (if returned from `vpn_connect`)
@@ -55,6 +63,7 @@ typedef enum {
     VPN_EC_AUTH_REQUIRED,                   // Authorization error (in case user credentials are invalid or expired)
     VPN_EC_LOCATION_UNAVAILABLE,            // None of the endpoints in a location are available
     VPN_EC_CERTIFICATE_VERIFICATION_FAILED, // Endpoint certificate verification failed
+    VPN_EC_CERTIFICATE_NOT_YET_VALID,       // Endpoint certificate is not yet valid (check wall clock)
     // Unrecoverable runtime errors. Client should NOT reconnect automatically.
     VPN_EC_EVENT_LOOP_FAILURE,       // Failed to start the IO event loop, or it unexpectedly terminated
     VPN_EC_INITIAL_CONNECT_FAILED,   // No connection attempts left after initial connect() call
@@ -171,6 +180,13 @@ typedef struct {
      * If 0, `VPN_DEFAULT_RECOVERY_LOCATION_UPDATE_PERIOD_MS` will be assigned.
      */
     uint32_t location_update_period_ms;
+    /**
+     * The maximum number of recovery attempts that the library will make before transitioning into the
+     * `VPN_SS_DISCONNECTED` state with the `VPN_EC_LOCATION_UNAVAILABLE` error code. The counter resets
+     * on successful recovery, network change or client disconnect.
+     * If set to `0`, `VPN_DEFAULT_RECOVERY_ATTEMPTS` will be assigned.
+     */
+    uint32_t attempts;
 } VpnUpstreamSessionRecoverySettings;
 
 typedef struct {
@@ -273,15 +289,26 @@ typedef enum {
                                             `VpnTunnelConnectionClosedEvent`) */
     VPN_EVENT_CONNECTION_INFO,           /** Notifies that connection info is ready (raised with
                                             `VpnConnectionInfoEvent`) */
+#ifdef __APPLE__
+    VPN_EVENT_CHECK_LOCAL_NETWORK_PERMISSION, /** Raised when we detect that the process is probably missing the Local
+                                                  Network permission (raised with null) */
+#endif
 } VpnEvent;
+
+typedef enum {
+    VPN_VCR_SKIP_HOSTNAME_VERIFICATION = 100,
+    VPN_VCR_CERT_NOT_YET_VALID,
+} VpnVerifyCertificateResult;
 
 typedef struct {
     X509 *cert;                                // Certificate to verify
     STACK_OF(X509) * chain;                    // Untrusted chain
     VpnCertVerificationType verification_type; // Determines verification policy
     /**
-     * SET BY HANDLER: Outcome of the operation (0 if successful, `VPN_SKIP_VERIFICATION_FLAG` to indicate that
-     * hostname verification should be skipped)
+     * SET BY HANDLER: Outcome of the operation (0 if successful,
+     * `VPN_VCR_SKIP_HOSTNAME_VERIFICATION` to indicate success and skip hostname verification,
+     * a value of `VpnVerifyCertificateResult` to indicate a specific failure reason,
+     * any other non-zero value indicates verification failure).
      */
     int result;
 } VpnVerifyCertificateEvent;
@@ -558,6 +585,13 @@ typedef struct {
      * 0 means use the default value (50).
      */
     uint32_t exclusions_preresolve_max_queries;
+
+    /**
+     * Comma-separated list of ports considered "scannable" for domain extraction and exclusion matching.
+     * Supports individual ports and ranges, e.g. "443,80,8080:8090,853".
+     * If empty or null, the default list is used.
+     */
+    const char *exclusions_scannable_ports;
 
     /**
      * Path to a directory where SSL sessions would be cached to persist

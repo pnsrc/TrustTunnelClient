@@ -51,6 +51,11 @@ public final class VpnManager {
     private var bundleIdentifier: String
     private var appGroup: String
     private var readIndex: UInt64? = nil
+    /// Whether connect-on-demand (killswitch) rules may be installed once the tunnel
+    /// connects. Set from the applied config; cleared by `stop()` and by configuration
+    /// deletion so a late `.connected` notification cannot reinstall rules afterwards.
+    /// Access only on `queue`.
+    private var killswitchEnabled = false
     private let logger = Logger(category: "VpnManager")
     private let fileLogger: FileLogger?
 
@@ -144,6 +149,9 @@ public final class VpnManager {
                     && (manager.connection.status == .disconnected || manager.connection.status == .invalid) {
                     self.cancelStopTimer()
                 }
+            }
+            if manager.connection.status == .connected {
+                self.enableOnDemandIfNeeded(manager: manager)
             }
             self.logCurrentStatus(prefix: "status change", manager: manager)
         }
@@ -278,9 +286,33 @@ public final class VpnManager {
         }
     }
 
+    private func enableOnDemandIfNeeded(manager: NETunnelProviderManager) {
+        self.apiQueue.async {
+            let shouldEnable = self.queue.sync {
+                return self.killswitchEnabled
+            }
+            guard shouldEnable, !manager.isOnDemandEnabled else {
+                return
+            }
+            manager.isOnDemandEnabled = true
+            manager.onDemandRules = [NEOnDemandRuleConnect()]
+            self.reloadManager(manager: manager) { error in
+                if let error = error {
+                    self.logger.error("Failed to enable connect-on-demand rules: \(error)")
+                    manager.isOnDemandEnabled = false
+                    manager.onDemandRules = nil
+                    return
+                }
+                self.logger.debug("Connect-on-demand rules have been enabled")
+                // Recreate observer to update newly loaded connection object
+                self.stopObservingStatus()
+                self.startObservingStatus(manager: manager)
+            }
+        }
+    }
+
     private func updateConfiguration(manager: NETunnelProviderManager,
                                       config: String!,
-                                 setOnDemand: Bool,
                            completionHandler: @escaping ((any Error)?) -> Void) {
         let isAllowedStatus = self.queue.sync {
             return manager.connection.status == .disconnected
@@ -307,6 +339,19 @@ public final class VpnManager {
                 return
             }
 
+            // The VPN client, which normally applies the log level from config, is only created
+            // in the network extension. Apply it here so that logs emitted in the application
+            // process (including VpnManager) respect the configured level too.
+            if let loglevel = vpnConfig.loglevel, let logLevel = Logger.LogLevel(configName: loglevel) {
+                Logger.setLogLevel(logLevel)
+            }
+
+            // Remember whether the killswitch is enabled: connect-on-demand rules are
+            // installed later, only after the tunnel has successfully connected.
+            self.queue.sync {
+                self.killswitchEnabled = vpnConfig.killswitch_enabled
+            }
+
             let configuration = (manager.protocolConfiguration as? NETunnelProviderProtocol) ??
             NETunnelProviderProtocol()
             configuration.providerBundleIdentifier = self.bundleIdentifier
@@ -319,13 +364,6 @@ public final class VpnManager {
             manager.protocolConfiguration = configuration
             manager.localizedDescription = "TrustTunnel"
             manager.isEnabled = true
-
-            if setOnDemand {
-                if (vpnConfig.killswitch_enabled) {
-                    manager.isOnDemandEnabled = true
-                    manager.onDemandRules = [NEOnDemandRuleConnect()]
-                }
-            }
 
             self.reloadManager(manager: manager) { error in
                 if let error = error {
@@ -378,13 +416,15 @@ public final class VpnManager {
             timerSource.schedule(deadline: timeout)
             timerSource.resume()
             if config == nil {
+                self.queue.sync {
+                    self.killswitchEnabled = false
+                }
                 self.deleteConfiguration(manager: manager) { error in
                     timerSource.cancel()
                 }
             } else {
                 self.updateConfiguration(manager: manager,
-                                          config: config!,
-                                     setOnDemand: false) { error in
+                                          config: config!) { error in
                     timerSource.cancel()
                 }
             }
@@ -392,20 +432,21 @@ public final class VpnManager {
         }
     }
 
-    public func start(config: (String)) {
+    public func start(config: (String), fallIntoRecovery: Bool) {
         apiQueue.async {
             let manager = self.getManager()
             let group = DispatchGroup()
             group.enter()
 
             self.updateConfiguration(manager: manager,
-                                      config: config,
-                                 setOnDemand: true) { error in
+                                      config: config) { error in
                 if let error = error {
                     self.logger.error("Failed to start VPN tunnel: \(error)")
                 } else {
                     do {
-                        try manager.connection.startVPNTunnel()
+                        // The recovery retry policy applies to this particular start only.
+                        try manager.connection.startVPNTunnel(
+                            options: ["fallIntoRecovery": NSNumber(value: fallIntoRecovery)])
                         self.logger.info("VPN has been started!")
                     } catch {
                         self.logger.error("Failed to start VPN tunnel: \(error)")
@@ -435,6 +476,7 @@ public final class VpnManager {
             timerSource.resume()
             let manager = self.getManager()
             self.queue.sync {
+                self.killswitchEnabled = false
                 self.stopTimer = timerSource
             }
             manager.isOnDemandEnabled = false
@@ -499,6 +541,39 @@ public final class VpnManager {
         }
 
         return results.map { $0.path }
+    }
+
+    /// Remove all log files from both the app and Network Extension processes.
+    /// Safe to call while the tunnel is running: the app clears `app.log`
+    /// through its live writer, and posts a Darwin notification so a running
+    /// NE clears its own open `extension.log` through its live writer. When the
+    /// NE is not running, its file is deleted directly.
+    public func clearLogs() -> Bool {
+        guard let logsDir = FileLogger.logsDirectory(appGroup: appGroup) else {
+            return false
+        }
+
+        // Own log — cleared through the live writer.
+        fileLogger?.clearLogs()
+
+        let manager = self.queue.sync { self.vpnManager }
+        let neRunning = manager != nil
+            && manager!.connection.status != .disconnected
+            && manager!.connection.status != .invalid
+
+        if neRunning {
+            // NE holds the file open — ask it to clear its own log.
+            let name = "\(bundleIdentifier).\(ClearLogsParams.notificationName)" as CFString
+            CFNotificationCenterPostNotification(
+                CFNotificationCenterGetDarwinNotifyCenter(),
+                CFNotificationName(name),
+                nil, nil, true
+            )
+        } else {
+            // NE not running — delete the files directly.
+            FileLogger.clearLogs(directory: logsDir, baseName: FileLogger.extensionBaseName)
+        }
+        return true
     }
 
     // MARK: - exportLogs helpers

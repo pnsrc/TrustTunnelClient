@@ -16,6 +16,7 @@
 
 #include "common/error.h"
 #include "common/socket_address.h"
+#include "common/tls/make_ssl.h"
 #include "common/utils.h"
 #include "net/http_header.h"
 #include "vpn/utils.h"
@@ -39,11 +40,13 @@ struct CertVerifyCtx {
     STACK_OF(X509) *chain = nullptr;
     SSL *ssl = nullptr;
     VpnCertVerificationType verification_type = VT_DEFAULT;
+    // On output, the value of `ag::VpnVerifyCertificateEvent::result` set by the application.
+    int handler_result = 0;
 };
 
 struct CertVerifyHandler {
     // server certificate verify callback
-    int (*func)(const char *host_name, const sockaddr *host_ip, const CertVerifyCtx &ctx, void *arg);
+    int (*func)(const char *host_name, const sockaddr *host_ip, CertVerifyCtx &ctx, void *arg);
     void *arg; // will be set to SSL object as app data (like `SSL_set_app_data(ssl, cert_verify_arg)`)
 };
 
@@ -51,21 +54,36 @@ struct VpnEndpoint {
     SocketAddressStorage address; // endpoint address
     const char *name;             // endpoint host name (used, for example, for TLS handshake)
     const char *remote_id; // if not NULL or empty, used for server TLS certificate verification instead of `name`
-    AG_ARRAY_OF(uint8_t) additional_data;        // additional data about the endpoint
-    AG_ARRAY_OF(uint8_t) tls_client_random;      // custom client random
-    AG_ARRAY_OF(uint8_t) tls_client_random_mask; // mask for custom client random
-    bool has_ipv6;                               // Whether IPv6 traffic can be routed through the endpoint
-    VpnUpstreamProtocol preferred_protocol;      // Protocol to use for the endpoint connection.
-                                                 // @see `VpnUpstreamConfig.main_protocol` for full description.
+    AG_ARRAY_OF(uint8_t) additional_data;            // additional data about the endpoint
+    AG_ARRAY_OF(uint8_t) tls_client_random;          // custom client random
+    AG_ARRAY_OF(uint8_t) tls_client_random_mask;     // mask for custom client random
+    AG_ARRAY_OF(uint8_t) tls_client_random_auth_key; // auth key for custom client random derivation
+    bool has_ipv6;                                   // Whether IPv6 traffic can be routed through the endpoint
+    VpnUpstreamProtocol preferred_protocol;          // Protocol to use for the endpoint connection.
+                                                     // @see `VpnUpstreamConfig.main_protocol` for full description.
+    VpnTlsProfile tls_profile;                       // TLS ClientHello fingerprint profile for this endpoint.
+    /**
+     * Maximum number of parallel HTTP/2 sessions with this endpoint, also through a relay.
+     * The library opens a new session once every open session carries at least
+     * `VPN_HTTP2_SESSION_CONNECTIONS_THRESHOLD` connections. When the maximum number of sessions
+     * is reached, new connections go to the open session with the fewest connections.
+     * Not used for HTTP/3.
+     * If 0, `VPN_DEFAULT_HTTP2_SESSIONS_NUM` will be used.
+     * A value larger than `VPN_MAX_HTTP2_SESSIONS_NUM` is reduced to it.
+     */
+    uint32_t http2_sessions_num;
 };
 
 typedef AG_ARRAY_OF(VpnEndpoint) VpnEndpoints;
 
 struct VpnRelay {
-    SocketAddressStorage address;                // relay address
-    AG_ARRAY_OF(uint8_t) additional_data;        // additional data about the relay
-    AG_ARRAY_OF(uint8_t) tls_client_random;      // custom client random
-    AG_ARRAY_OF(uint8_t) tls_client_random_mask; // mask for custom client random
+    SocketAddressStorage address;                    // relay address
+    AG_ARRAY_OF(uint8_t) additional_data;            // additional data about the relay
+    AG_ARRAY_OF(uint8_t) tls_client_random;          // custom client random
+    AG_ARRAY_OF(uint8_t) tls_client_random_mask;     // mask for custom client random
+    AG_ARRAY_OF(uint8_t) tls_client_random_auth_key; // auth key for custom client random derivation
+    VpnTlsProfile tls_profile;                       // TLS ClientHello fingerprint profile for this relay.
+                                                     // Replaces the endpoint one when connecting through the relay.
 };
 
 typedef AG_ARRAY_OF(VpnRelay) VpnRelays;
@@ -137,7 +155,6 @@ struct IcmpEchoRequestEvent {
 
 enum MakeSslProtocolType {
     MSPT_TLS,    /**< plain SSL object */
-    MSPT_QUICHE, /**< SSL object will be used with quiche */
     MSPT_NGTCP2, /**< SSL object will be used with ngtcp2 */
 };
 
@@ -257,9 +274,22 @@ void dump_session_cache(const std::string &path);
  */
 void load_session_cache(const std::string &path);
 
+/**
+ * Map the C-API `VpnTlsProfile` enum onto the shared `ag::tls::TlsClientProfile`.
+ */
+ag::tls::TlsClientProfile to_tls_client_profile(VpnTlsProfile profile);
+
+/**
+ * Return the name of the TLS ClientHello profile that `make_ssl()` configured on the SSL object,
+ * e.g. "CHROME", or "unknown" if `make_ssl()` did not create the object.
+ */
+std::string_view ssl_get_tls_client_profile_name(const SSL *ssl);
+
 std::variant<SslPtr, std::string> make_ssl(int (*verification_callback)(X509_STORE_CTX *, void *), void *arg,
         ag::U8View alpn_protos, const char *sni, MakeSslProtocolType type, ag::U8View endpoint_data = ag::U8View{},
-        ag::Uint8View tls_client_random = ag::U8View{}, ag::Uint8View tls_client_random_mask = ag::U8View{});
+        ag::Uint8View tls_client_random = ag::U8View{}, ag::Uint8View tls_client_random_mask = ag::U8View{},
+        ag::Uint8View tls_client_random_auth_key = ag::U8View{},
+        ag::tls::TlsClientProfile profile = ag::tls::TlsClientProfile::CHROME);
 
 /**
  * Return name of the group function used in key exchange from OpenSSL NID

@@ -26,6 +26,9 @@ open class AGPacketTunnelProvider: NEPacketTunnelProvider {
 
     open override func startTunnel(options: [String : NSObject]? = nil, completionHandler: @escaping ((any Error)?) -> Void) {
         self.startProcessed = false
+        // The app may request the recovery retry policy for this particular start; a system-initiated
+        // start (on-demand, killswitch) uses the default policy.
+        let fallIntoRecovery = (options?["fallIntoRecovery"] as? NSNumber)?.boolValue ?? false
         var config: String?
         if let configuration = protocolConfiguration as? NETunnelProviderProtocol {
             if let conf = configuration.providerConfiguration?["config"] as? String {
@@ -46,6 +49,10 @@ open class AGPacketTunnelProvider: NEPacketTunnelProvider {
             self.fileLogger = fileLog
         } else {
             self.fileLogger = nil
+        }
+        // Register the app's clear-logs request handler.
+        if !self.bundleIdentifier.isEmpty {
+            self.setupClearLogsListener()
         }
         if (config == nil) {
             completionHandler(TunnelError.parse_config_failed)
@@ -124,6 +131,8 @@ open class AGPacketTunnelProvider: NEPacketTunnelProvider {
                                 self.reasserting = false
                             }
                             break
+                        case .waiting_for_network:
+                            fallthrough
                         case .waiting_for_recovery:
                             fallthrough
                         case .recovering:
@@ -140,7 +149,7 @@ open class AGPacketTunnelProvider: NEPacketTunnelProvider {
                     completionHandler(TunnelError.create_failed)
                     return
                 }
-                if (!self.vpnClient!.start(self.packetFlow)) {
+                if (!self.vpnClient!.start(self.packetFlow, fallIntoRecovery: fallIntoRecovery)) {
                     completionHandler(TunnelError.start_failed)
                     return
                 }
@@ -150,6 +159,7 @@ open class AGPacketTunnelProvider: NEPacketTunnelProvider {
     
     open override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         self.clientQueue.async {
+            self.stopClearLogsListener()
             self.stopVpnClient()
             completionHandler()
         }
@@ -226,5 +236,49 @@ open class AGPacketTunnelProvider: NEPacketTunnelProvider {
             nil, nil, true
         )
         logger.debug("notifyAppOnConnectionInfo done")
+    }
+
+    // MARK: - Clear logs (App → Network Extension)
+
+    /// Registers a Darwin notification observer so the app can ask a running NE
+    /// to clear its own log file. Idempotent: removes any prior registration.
+    private func setupClearLogsListener() {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        let observer = Unmanaged.passUnretained(self).toOpaque()
+        let name = "\(bundleIdentifier).\(ClearLogsParams.notificationName)" as CFString
+
+        CFNotificationCenterRemoveObserver(center, observer, CFNotificationName(name), nil)
+
+        CFNotificationCenterAddObserver(
+            center,
+            observer,
+            { _, observer, _, _, _ in
+                guard let observer else { return }
+                let provider = Unmanaged<AGPacketTunnelProvider>.fromOpaque(observer).takeUnretainedValue()
+                provider.handleClearLogsNotification()
+            },
+            name,
+            nil,
+            .deliverImmediately
+        )
+    }
+
+    /// No-op if not registered.
+    private func stopClearLogsListener() {
+        let name = "\(bundleIdentifier).\(ClearLogsParams.notificationName)" as CFString
+        CFNotificationCenterRemoveObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            Unmanaged.passUnretained(self).toOpaque(),
+            CFNotificationName(name),
+            nil
+        )
+    }
+
+    private func handleClearLogsNotification() {
+        fileLogger?.clearLogs()
+    }
+
+    deinit {
+        stopClearLogsListener()
     }
 }

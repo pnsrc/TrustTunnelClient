@@ -11,7 +11,8 @@ See [README.md](README.md) for full product details and
 
 - **C++20** (primary), **C11** — core libraries
 - **Rust 1.95** — `trusttunnel/setup_wizard/`, `trusttunnel/settings/`,
-  `trusttunnel/deeplink-ffi/`
+  `trusttunnel/deeplink-ffi/`, `trusttunnel/client-ffi/`,
+  `trusttunnel/subscription/`, `trusttunnel/subscription-ffi/`
 - **Kotlin** — Android platform adapter
 - **Swift / Objective-C** — Apple platform adapter
 - **Dart (Flutter)** — test app (`platform/testapp/`)
@@ -34,15 +35,14 @@ See [README.md](README.md) for full product details and
 | `core/` | Core VPN logic: tunnel, upstream connectors (HTTP/2, HTTP/3), DNS, SOCKS listener, TUN device |
 | `net/` | Network layer: HTTP sessions, TLS, QUIC, sockets, OS tunnel, DNS management, pinger |
 | `tcpip/` | TCP/IP stack: lwIP integration, TCP/UDP/ICMP raw handling, packet pool |
-| `trusttunnel/` | CLI client app, config parsing; contains Rust sub-crates: `deeplink-ffi/`, `settings/`, `setup_wizard/` |
+| `trusttunnel/` | CLI client app, config parsing; contains Rust sub-crates: `deeplink-ffi/`, `settings/`, `setup_wizard/` (wizard library), `client-ffi/` (C++ client FFI), `subscription/` (subscription fetch/apply), `subscription-ffi/` (C subscription FFI) |
 | `platform/android/` | Android adapter (Kotlin/Gradle) |
 | `platform/apple/` | Apple adapter (Swift/ObjC, CocoaPods, XCFramework) |
 | `platform/windows/` | Windows adapter (C++/CMake) |
 | `platform/testapp/` | Flutter test application for platform adapters |
 | `third-party/` | Vendored dependencies: lwip, pcap_savefile, wintun |
-| `scripts/` | Build helpers, Conan export, version increment, git hooks |
+| `scripts/` | Build helpers, Conan export, version increment, install script version update, git hooks |
 | `cmake/` | CMake modules: unit test helper, Conan bootstrapping/provider |
-| `bamboo-specs/` | CI/CD pipeline definitions (Bamboo) |
 | `integration-tests/` | Docker-based integration test harness |
 | `conan/` | Conan user settings and build profiles |
 | `fastlane/` | iOS/Android release automation (Fastfile, Matchfile) |
@@ -62,22 +62,30 @@ common ← tcpip ← core
 ## Build Commands
 
 Run `make init` once after cloning to set up git hooks.
-Running `make` with no arguments runs the `init` target — use `make all` (or
-`make build_libs`) to actually build.
+Running `make` with no arguments builds all binaries (the `all` target);
+`make help` lists every target with its description.
+
+Every build goes through a CMake preset from `CMakePresets.json` — never invoke
+`cmake` by hand, and never add a build flag to a CI script that is not also
+reachable from `make`. The same presets are used locally and by CI, so a green
+CI run means the same configuration built locally.
 
 | Command | What It Does |
 | --- | --- |
+| `make help` | List all targets with descriptions |
 | `make init` | Configure git hooks path to `./scripts/hooks` |
 | `make bootstrap_deps` | Export AdGuard Conan recipes to local cache (prerequisite of most build targets) |
-| `make setup_cmake` | CMake configure only (accepts `SKIP_BOOTSTRAP=1`) |
+| `make setup_cmake` | CMake configure, skipped if the build dir is already configured (accepts `SKIP_BOOTSTRAP=1`) |
+| `make reconfigure` | Force a fresh CMake configure, e.g. after changing `CMAKE_ARGS` |
 | `make build_libs` | Bootstrap Conan deps → CMake configure → build `vpnlibs_core` |
 | `make build_trusttunnel_client` | Build the CLI client binary (depends on `build_libs`) |
-| `make build_wizard` | Build the setup wizard binary |
-| `make build_and_export_bin` | Build binaries and copy to `$(EXPORT_DIR)` (default `bin/`) |
-| `make all` | Build all binaries (client + wizard) |
+| `make build_and_export_bin` | Build the client binary and copy it to `$(EXPORT_DIR)` (default `bin/`) |
+| `make all` | Build the client binary; the default target |
 | `make test` | Run all tests (`test-cpp` + `test-rust`) |
 | `make test-cpp` | Build libs → build test targets → run `ctest` |
-| `make test-rust` | `cargo test` on the setup_wizard workspace |
+| `make test-rust` | `cargo test` on the `trusttunnel/` Rust workspace |
+| `make test-live` | Build and run the live (network-dependent) tests |
+| `make test-install-script` | Test the install script syntax and version substitution |
 | `make lint` | Run all linters (`lint-md` + `lint-rust` + `lint-cpp`) |
 | `make lint-cpp` | `clang-format` check + `clangd-tidy` |
 | `make clang-format` | Explicit `clang-format` check only |
@@ -90,8 +98,40 @@ Running `make` with no arguments runs the `init` target — use `make all` (or
 | `make compile_commands` | Generate `compile_commands.json` for IDE integration |
 | `make clean` | Clean build artifacts |
 
-Set `BUILD_TYPE=debug` for debug builds (default is `release` →
-`RelWithDebInfo`).
+### Selecting a build configuration
+
+The active preset comes from `COMPILER` (`clang`/`msvc`, defaulting to the
+host) and `BUILD_TYPE` (`release` → `RelWithDebInfo`, `debug` → `Debug`), or is
+named directly with `PRESET`:
+
+```sh
+make BUILD_TYPE=debug all
+make PRESET=clang-debug-sanitizer test
+make PRESET=musl-cross-mips-relwithdebinfo build_and_export_bin
+```
+
+| Variable | Purpose |
+| --- | --- |
+| `PRESET` | Preset to configure with; overrides `COMPILER`/`BUILD_TYPE` |
+| `BUILD_DIR` | Build directory; defaults to `cmake-build-$(PRESET)` |
+| `CMAKE_ARGS` | Extra `cmake` flags, e.g. `-DIPV6_UNAVAILABLE=ON` |
+| `CTEST_ARGS` | Extra `ctest` flags, e.g. `-R <regex>` |
+| `ARCH` | macOS architecture(s), e.g. `arm64` or `'arm64;x86_64'` |
+| `MACOS_DEPLOYMENT_TARGET` | Minimum macOS version, default `12.0` |
+| `SKIP_BOOTSTRAP` | `1` skips the Conan bootstrap (CI does its own) |
+| `SKIP_VENV` | `1` uses the tools on `PATH` instead of a local venv |
+
+Presets available in `CMakePresets.json` (kept in sync with `native-libs-common`
+and `vpn-cli`):
+
+- `clang-relwithdebinfo`, `clang-debug` — macOS/Linux builds with libc++
+- `clang-relwithdebinfo-sanitizer`, `clang-debug-sanitizer` — the above plus
+  AddressSanitizer; the RelWithDebInfo one is what CI runs unit tests with
+- `msvc-relwithdebinfo`, `msvc-debug` — Windows builds
+- `musl-cross-<arch>-relwithdebinfo`, `musl-cross-<arch>-debug` for `arch` in
+  `x86_64`, `aarch64`, `armv7`, `mips`, `mipsel` — statically linked Linux
+  release builds, cross-compiled with `zig cc`. These are the configurations the
+  released Linux binaries are built from.
 
 ## Code Style
 
@@ -113,6 +153,11 @@ Set `BUILD_TYPE=debug` for debug builds (default is `release` →
 - Use `libc++` (not `libstdc++`)
 - Use static storage duration instead of anonymous namespaces for internal linkage where possible
     - (e.g. `static const int VALUE = 42;` instead of putting it in an anonymous namespace)
+- `VpnError.text` may outlive the function that creates the error: only the pointer is copied into deferred error
+  slots, and it is read later from event-loop tasks and from the C API (`VpnStateChangedEvent`). Point it only to
+  storage with static or thread-local lifetime (string literals, `static`/`thread_local` buffers, or
+  helper-returned buffers such as `evutil_socket_error_to_string()`); never to `c_str()` of a local or temporary
+  `std::string`. Put the details into the log instead.
 - Function descriptions are written in imperative language
     - e.g. "Calculate the sum of two numbers" instead of "Calculates the sum of two numbers"
 
@@ -147,7 +192,20 @@ Set `BUILD_TYPE=debug` for debug builds (default is `release` →
       `WARN` for recoverable issues, and `ERROR` for critical (unrecoverable) errors
     - Very frequent events (e.g. every packet) should be logged at `DEBUG` level, while important state changes (e.g. connection established, error occurred) should be at `INFO` or higher
     - Include relevant context in log messages (e.g. connection ID, error code)
-    - Avoid logging sensitive information (e.g. IP addresses, payload data)
+    - Avoid logging sensitive information (e.g. IP addresses, payload data).
+      Exception: socket and connection debug logs can show the peer address in
+      the `id=N/<peer>` form, which the socket log prefix already uses, so that
+      the messages of one connection can be found by one search
+
+### Integration tests
+
+- Always bound network operations: `--connect-timeout`/`--max-time` for `curl`,
+    `timeout` for `ping`/`iperf3`, and `timeout-minutes` on CI jobs
+- Keep checks strict: retry only where the failure mode is a plausible transient
+    (e.g. a long download), and fix the cause of a flapping check instead of
+    adding a retry around it
+- The browser test tolerates transient navigation failures but measures how often
+    a retry was needed, so a systematic first-attempt failure still fails the run
 
 ## Docker Debug Environment
 
@@ -157,7 +215,7 @@ The `.devcontainer/` directory provides a Docker-based remote debugging setup
 - **Image**: Ubuntu 24.04 with clang, cmake, ninja, rust, conan, lldb
 - **Purpose**: Remote LLDB debugging, especially for Linux debugging from macOS
 - **Start**: `docker-compose -f .devcontainer/docker-compose.yml up -d --build`
-- **Build inside**: `docker-compose -f .devcontainer/docker-compose.yml exec trusttunnel-debug bash -c "cd /workspace && SKIP_VENV=1 BUILD_TYPE=debug make build_trusttunnel_client build_wizard"`
+- **Build inside**: `docker-compose -f .devcontainer/docker-compose.yml exec trusttunnel-debug bash -c "cd /workspace && SKIP_VENV=1 BUILD_TYPE=debug make build_trusttunnel_client"`
 - **Debug**: Connect to `lldb-server` on port 12345
 
 See [DEVELOPMENT.md](DEVELOPMENT.md#debugging-in-docker) for full instructions.
@@ -196,6 +254,11 @@ You MUST follow the following rules for EVERY task that you perform:
     - `make clang-format` to check the formatting
 
 - You MUST update the unit tests for changed code.
+
+- When a change is user-visible, you MUST update `CHANGELOG.md` under
+  `## [Unreleased]` in the appropriate category. A required `CHANGELOG.md`
+  update MUST contain exactly ONE entry for the PR/change: summarize the whole
+  change in a single bullet, not one bullet per file or sub-change.
 
 - You MUST run tests with the `make test` script to verify that your changes do
   not break existing functionality.

@@ -33,19 +33,29 @@ TrustTunnelClient::TrustTunnelClient(TrustTunnelConfig &&config, VpnCallbacks &&
 };
 
 TrustTunnelClient::~TrustTunnelClient() {
+    if (m_logtofile.has_value()) {
+        // Reset callback still m_logtofile going to be invalidated
+        ag::Logger::set_callback(ag::Logger::LOG_TO_STDERR);
+    }
     vpn_event_loop_stop(m_extra_loop.get());
     if (m_loop_thread.joinable()) {
         m_loop_thread.join();
     }
 }
 
-Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect(ListenerSettings listener_settings) {
-    return connect_impl(std::move(listener_settings));
+Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect(
+        ListenerSettings listener_settings, ConnectOptions options) {
+    return connect_impl(std::move(listener_settings), options);
 }
 
 int TrustTunnelClient::disconnect() {
     if (Vpn *vpn = m_vpn.exchange(nullptr)) {
         vpn_stop(vpn);
+        // `_dispatch_sync` on a stopped loop blocks forever.
+        // Call `_dispatch_sync` before `vpn_close` so handlers can observe a valid vpn pointer.
+        if (vpn_event_loop_is_active(m_extra_loop.get())) {
+            vpn_event_loop_dispatch_sync(m_extra_loop.get(), nullptr, nullptr);
+        }
         vpn_close(vpn);
     }
 
@@ -103,7 +113,8 @@ Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::set_system_dns()
     return {};
 }
 
-Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect_impl(ListenerSettings listener_settings) {
+Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect_impl(
+        ListenerSettings listener_settings, ConnectOptions options) {
     VpnSettings settings = {
             .handler = {static_vpn_handler, this},
             .mode = m_config.mode,
@@ -112,6 +123,7 @@ Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect_impl(Lis
             .exclusions_tcp_early_ack_enabled = m_config.exclusions_tcp_early_ack_enabled,
             .exclusions_preresolve_enabled = m_config.exclusions_preresolve_enabled,
             .exclusions_preresolve_max_queries = m_config.exclusions_preresolve_max_queries,
+            .exclusions_scannable_ports = m_config.exclusions_scannable_ports.c_str(),
     };
 
     if (m_config.ssl_session_storage_path.has_value()) {
@@ -123,7 +135,7 @@ Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect_impl(Lis
         return make_error(ConnectResultError{}, "Failed on create VPN instance");
     }
 
-    auto r = vpn_runner(std::move(listener_settings));
+    auto r = vpn_runner(std::move(listener_settings), options);
 
     if (r) {
         disconnect();
@@ -131,8 +143,9 @@ Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect_impl(Lis
     return r;
 }
 
-Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::vpn_runner(ListenerSettings listener_settings) {
-    if (auto r = connect_to_server(); r) {
+Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::vpn_runner(
+        ListenerSettings listener_settings, ConnectOptions options) {
+    if (auto r = connect_to_server(options); r) {
         return r;
     }
     VpnListener *listener = std::holds_alternative<TrustTunnelConfig::TunListener>(m_config.listener)
@@ -165,7 +178,7 @@ Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::vpn_runner(Liste
     return {};
 }
 
-Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect_to_server() {
+Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect_to_server(ConnectOptions options) {
     std::vector<VpnEndpoint> endpoints;
     std::vector<VpnRelay> relays;
     std::vector<std::string> hostnames;
@@ -186,6 +199,15 @@ Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect_to_serve
         std::memcpy(dst.data, decoded.data(), data_len);
     };
 
+    // A single endpoint to resolve, paired with the parsed hostname/remote_id it belongs to.
+    struct ResolveTarget {
+        size_t host_index; // index into `hostnames` / `remote_ids`
+        bool is_relay;
+        std::string address;
+    };
+    std::vector<ResolveTarget> targets;
+    targets.reserve(m_config.location.endpoints.size());
+
     for (const auto &endpoint : m_config.location.endpoints) {
         auto pipe_pos = endpoint.hostname.find('|');
         if (!endpoint.custom_sni.empty() && pipe_pos != std::string::npos) {
@@ -202,39 +224,64 @@ Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect_to_serve
             hostnames.emplace_back(endpoint.hostname);
             remote_ids.emplace_back("");
         }
-        if (endpoint.address.starts_with("|")) {
-            auto resolved = resolve_endpoint_address(endpoint.address.substr(1).c_str());
-            if (resolved.empty()) {
-                warnlog(m_logger, "Failed to resolve relay address: {}", endpoint.address);
-                continue;
-            }
+        bool is_relay = endpoint.address.starts_with("|");
+        targets.push_back(ResolveTarget{
+                .host_index = hostnames.size() - 1,
+                .is_relay = is_relay,
+                .address = is_relay ? endpoint.address.substr(1) : endpoint.address,
+        });
+    }
+
+    // Resolve every endpoint address in parallel under a single overall deadline.
+    std::vector<std::string> to_resolve;
+    to_resolve.reserve(targets.size());
+    for (const auto &target : targets) {
+        to_resolve.push_back(target.address);
+    }
+    static constexpr size_t kResolveTimeoutSeconds = 15;
+    auto resolved_all = resolve_endpoint_addresses(to_resolve, kResolveTimeoutSeconds);
+
+    // Build the endpoints and relays from the resolved addresses.
+    for (size_t i = 0; i < targets.size(); ++i) {
+        const auto &target = targets[i];
+        const auto &resolved = resolved_all[i];
+        if (resolved.empty()) {
+            warnlog(m_logger, "Failed to resolve {} address: {}", target.is_relay ? "relay" : "endpoint",
+                    target.address);
+            continue;
+        }
+        if (target.is_relay) {
             // Use only the first resolved address for relay
             auto &relay = relays.emplace_back(resolved.front());
+            // A relay connection used the endpoint profile before relays had their own one: keep it.
+            relay.tls_profile = m_config.location.tls_profile;
             if (!m_config.location.client_random.empty()) {
                 copy_to_c_buffer(relay.tls_client_random, m_config.location.client_random);
             }
             if (!m_config.location.client_random_mask.empty()) {
                 copy_to_c_buffer(relay.tls_client_random_mask, m_config.location.client_random_mask);
             }
-            continue;
-        }
-        auto resolved = resolve_endpoint_address(endpoint.address.c_str());
-        if (resolved.empty()) {
-            warnlog(m_logger, "Failed to resolve endpoint address: {}", endpoint.address);
+            if (!m_config.location.client_random_auth_key.empty()) {
+                copy_to_c_buffer(relay.tls_client_random_auth_key, m_config.location.client_random_auth_key);
+            }
             continue;
         }
         for (const auto &addr : resolved) {
             auto &last_el = endpoints.emplace_back(VpnEndpoint{
                     .address = addr,
-                    .name = hostnames.back().c_str(),
-                    .remote_id = remote_ids.back().c_str(),
+                    .name = hostnames[target.host_index].c_str(),
+                    .remote_id = remote_ids[target.host_index].c_str(),
                     .has_ipv6 = m_config.location.has_ipv6,
+                    .tls_profile = m_config.location.tls_profile,
             });
             if (!m_config.location.client_random.empty()) {
                 copy_to_c_buffer(last_el.tls_client_random, m_config.location.client_random);
             }
             if (!m_config.location.client_random_mask.empty()) {
                 copy_to_c_buffer(last_el.tls_client_random_mask, m_config.location.client_random_mask);
+            }
+            if (!m_config.location.client_random_auth_key.empty()) {
+                copy_to_c_buffer(last_el.tls_client_random_auth_key, m_config.location.client_random_auth_key);
             }
         }
     }
@@ -256,14 +303,17 @@ Error<TrustTunnelClient::ConnectResultError> TrustTunnelClient::connect_to_serve
                                     },
                             .username = m_config.location.username.c_str(),
                             .password = m_config.location.password.c_str(),
+                            .recovery =
+                                    {
+                                            .attempts = UINT32_MAX,
+                                    },
                             .anti_dpi = m_config.location.anti_dpi,
                     },
-            // Use FALL_INTO_RECOVERY so the core keeps retrying with backoff
-            // instead of giving up after a fixed number of ping attempts.
-            // This is essential for persistent VPN clients: temporary network
-            // issues (e.g. Wi-Fi reconnect, firewall race on Windows) should
-            // not cause a permanent disconnect.
-            .retry_info = {.policy = VPN_CRP_FALL_INTO_RECOVERY},
+            .retry_info =
+                    {
+                            .policy =
+                                    options.fall_into_recovery ? VPN_CRP_FALL_INTO_RECOVERY : VPN_CRP_SEVERAL_ATTEMPTS,
+                    },
     };
 
     {
@@ -451,7 +501,7 @@ void TrustTunnelClient::vpn_handler(void *, VpnEvent what, void *data) {
         if (event->verification_type == VT_ENDPOINT) {
             if (m_config.location.skip_verification) {
                 dbglog(m_logger, "Skipping certificate verification");
-                event->result = VPN_SKIP_VERIFICATION_FLAG;
+                event->result = VPN_VCR_SKIP_HOSTNAME_VERIFICATION;
             } else if (m_config.location.ca_store) {
                 const char *err = tls_verify_cert(event->cert, event->chain, m_config.location.ca_store.get());
                 if (err != nullptr) {
@@ -475,6 +525,9 @@ void TrustTunnelClient::vpn_handler(void *, VpnEvent what, void *data) {
         break;
     }
     case VPN_EVENT_CONNECT_REQUEST: {
+        // The task below carries a raw `Vpn *` captured now and dereferenced later, on another
+        // thread. `disconnect()` drains this loop before `vpn_close`, which is what keeps that
+        // pointer from outliving the VPN.
         struct TaskContext {
             VpnConnectionInfo *info;
             Vpn *vpn;
@@ -506,6 +559,11 @@ void TrustTunnelClient::vpn_handler(void *, VpnEvent what, void *data) {
                 });
         break;
     }
+#ifdef __APPLE__
+    case VPN_EVENT_CHECK_LOCAL_NETWORK_PERMISSION:
+        // do nothing
+        break;
+#endif // __APPLE__
     case VPN_EVENT_CONNECTION_INFO:
         auto *info = (VpnConnectionInfoEvent *) data;
         if (m_callbacks.connection_info_handler) {

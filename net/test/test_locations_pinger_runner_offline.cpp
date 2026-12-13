@@ -71,6 +71,15 @@ static const VpnEndpoint *find_endpoint_in_context(const TestCtx *ctx, const Vpn
     return nullptr;
 }
 
+static void standard_runner_cb(void *arg, const LocationsPingerResult *result) {
+    auto *ctx = (TestCtx *) arg;
+    const char *id = result->id;
+    const VpnEndpoint *ep = result->endpoint;
+    ctx->results[id] = *result;
+    ctx->results[id].endpoint = find_endpoint_in_context(ctx, ep);
+    ctx->result_ids[id] = id;
+}
+
 TEST_F(LocationsPingerRunnerOfflineTest, SingleOffline) {
     VpnEndpoint expected_endpoint = {sockaddr_from_str("[2606:4700:4700::1111]:443"), "nullptr"};
     std::vector<VpnEndpoint> addresses = {
@@ -87,16 +96,7 @@ TEST_F(LocationsPingerRunnerOfflineTest, SingleOffline) {
     TestCtx test_ctx = generate_test_ctx();
     test_ctx.info.locations = {&location, 1};
 
-    test_ctx.runner.reset(locations_pinger_runner_create(&test_ctx.info,
-            {
-                    [](void *arg, const LocationsPingerResult *result) {
-                        auto *ctx = (TestCtx *) arg;
-                        ctx->results[result->id] = *result;
-                        ctx->results[result->id].endpoint = find_endpoint_in_context(ctx, result->endpoint);
-                        ctx->result_ids[result->id] = result->id;
-                    },
-                    &test_ctx,
-            }));
+    test_ctx.runner.reset(locations_pinger_runner_create(&test_ctx.info, {standard_runner_cb, &test_ctx}));
 
     locations_pinger_runner_run(test_ctx.runner.get());
 
@@ -117,16 +117,7 @@ TEST_F(LocationsPingerRunnerOfflineTest, WholeLocationFailedOffline) {
     test_ctx.info.locations = {&location, 1};
     test_ctx.info.timeout_ms = 300;
 
-    test_ctx.runner.reset(locations_pinger_runner_create(&test_ctx.info,
-            {
-                    [](void *arg, const LocationsPingerResult *result) {
-                        auto *ctx = (TestCtx *) arg;
-                        ctx->results[result->id] = *result;
-                        ctx->results[result->id].endpoint = find_endpoint_in_context(ctx, result->endpoint);
-                        ctx->result_ids[result->id] = result->id;
-                    },
-                    &test_ctx,
-            }));
+    test_ctx.runner.reset(locations_pinger_runner_create(&test_ctx.info, {standard_runner_cb, &test_ctx}));
 
     locations_pinger_runner_run(test_ctx.runner.get());
 
@@ -152,16 +143,7 @@ TEST_F(LocationsPingerRunnerOfflineTest, MultipleLocationsFailedOffline) {
     test_ctx.info.locations = {locations.data(), uint32_t(locations.size())};
     test_ctx.info.timeout_ms = 300;
 
-    test_ctx.runner.reset(locations_pinger_runner_create(&test_ctx.info,
-            {
-                    [](void *arg, const LocationsPingerResult *result) {
-                        auto *ctx = (TestCtx *) arg;
-                        ctx->results[result->id] = *result;
-                        ctx->results[result->id].endpoint = find_endpoint_in_context(ctx, result->endpoint);
-                        ctx->result_ids[result->id] = result->id;
-                    },
-                    &test_ctx,
-            }));
+    test_ctx.runner.reset(locations_pinger_runner_create(&test_ctx.info, {standard_runner_cb, &test_ctx}));
 
     locations_pinger_runner_run(test_ctx.runner.get());
 
@@ -196,16 +178,7 @@ TEST_F(LocationsPingerRunnerOfflineTest, MultipleOffline) {
     TestCtx test_ctx = generate_test_ctx();
     test_ctx.info.locations = {locations.data(), uint32_t(locations.size())};
 
-    test_ctx.runner.reset(locations_pinger_runner_create(&test_ctx.info,
-            {
-                    [](void *arg, const LocationsPingerResult *result) {
-                        auto *ctx = (TestCtx *) arg;
-                        ctx->results[result->id] = *result;
-                        ctx->results[result->id].endpoint = find_endpoint_in_context(ctx, result->endpoint);
-                        ctx->result_ids[result->id] = result->id;
-                    },
-                    &test_ctx,
-            }));
+    test_ctx.runner.reset(locations_pinger_runner_create(&test_ctx.info, {standard_runner_cb, &test_ctx}));
 
     locations_pinger_runner_run(test_ctx.runner.get());
 
@@ -236,16 +209,7 @@ TEST_F(LocationsPingerRunnerOfflineTest, TimeoutOffline) {
     test_ctx.info.timeout_ms = 100;
     test_ctx.info.locations = {locations.data(), uint32_t(locations.size())};
 
-    test_ctx.runner.reset(locations_pinger_runner_create(&test_ctx.info,
-            {
-                    [](void *arg, const LocationsPingerResult *result) {
-                        auto *ctx = (TestCtx *) arg;
-                        ctx->results[result->id] = *result;
-                        ctx->results[result->id].endpoint = find_endpoint_in_context(ctx, result->endpoint);
-                        ctx->result_ids[result->id] = result->id;
-                    },
-                    &test_ctx,
-            }));
+    test_ctx.runner.reset(locations_pinger_runner_create(&test_ctx.info, {standard_runner_cb, &test_ctx}));
 
     locations_pinger_runner_run(test_ctx.runner.get());
 
@@ -274,16 +238,7 @@ TEST_F(LocationsPingerRunnerOfflineTest, StopAnotherThreadOffline) {
     TestCtx test_ctx = generate_test_ctx();
     test_ctx.info.locations = {locations.data(), uint32_t(locations.size())};
 
-    test_ctx.runner.reset(locations_pinger_runner_create(&test_ctx.info,
-            {
-                    [](void *arg, const LocationsPingerResult *result) {
-                        auto *ctx = (TestCtx *) arg;
-                        ctx->results[result->id] = *result;
-                        ctx->results[result->id].endpoint = find_endpoint_in_context(ctx, result->endpoint);
-                        ctx->result_ids[result->id] = result->id;
-                    },
-                    &test_ctx,
-            }));
+    test_ctx.runner.reset(locations_pinger_runner_create(&test_ctx.info, {standard_runner_cb, &test_ctx}));
 
     std::atomic_bool started = false;
     vpn_event_loop_submit(locations_pinger_runner_get_loop(test_ctx.runner.get()), {&started, [](void *arg, TaskId) {
@@ -361,6 +316,58 @@ TEST_F(LocationsPingerRunnerOfflineTest, RelayAddressesOffline) {
     ASSERT_EQ(1, ctx.count);
     ASSERT_STREQ("one.one.one.one", ctx.endpoint->name);
     ASSERT_EQ("1.1.1.1:443", ctx.relay_address);
+}
+
+// The relay settings replace the endpoint ones as a whole set, the ClientHello profile included.
+TEST_F(LocationsPingerRunnerOfflineTest, RelayPingUsesTheRelayTlsProfileOffline) {
+    std::vector<VpnEndpoint> endpoints = {
+            {.address = sockaddr_from_str("94.140.14.222:443"),
+                    .name = "one.one.one.one",
+                    .tls_profile = VPN_TLS_PROFILE_FIREFOX},
+    };
+    std::vector<VpnRelay> relays = {
+            {.address = sockaddr_from_str("1.1.1.1:443"), .tls_profile = VPN_TLS_PROFILE_SAFARI},
+    };
+    test::mock_ping_sockets::set_tcp_error(SocketAddress(endpoints[0].address), ag::utils::AG_ETIMEDOUT);
+    test::mock_ping_sockets::set_tcp_error(SocketAddress(relays[0].address), 0);
+
+    VpnLocation location{
+            .id = "Cloudflare 1.1.1.1",
+            .endpoints = {.data = endpoints.data(), .size = (uint32_t) endpoints.size()},
+            .relays = {.data = relays.data(), .size = (uint32_t) relays.size()},
+    };
+    struct RelayCtx {
+        std::string relay_address;
+        int count = 0;
+    } ctx;
+
+    DeclPtr<LocationsPingerRunner, &locations_pinger_runner_free> runner;
+    LocationsPingerInfo info{
+            .timeout_ms = 1000,
+            .locations = {&location, 1},
+            .rounds = 1,
+            .main_protocol = VPN_UP_HTTP2,
+    };
+    runner.reset(locations_pinger_runner_create(&info,
+            {
+                    [](void *arg, const LocationsPingerResult *result) {
+                        auto *ctx = (RelayCtx *) arg;
+                        if (result->relay) {
+                            ctx->relay_address = SocketAddress(result->relay->address).str();
+                        }
+                        ++ctx->count;
+                    },
+                    &ctx,
+            }));
+    std::thread t1 = std::thread([&runner]() {
+        locations_pinger_runner_run(runner.get());
+    });
+    t1.join();
+
+    ASSERT_EQ(1, ctx.count);
+    ASSERT_EQ("1.1.1.1:443", ctx.relay_address);
+    ASSERT_EQ("FIREFOX", test::mock_ping_sockets::get_tcp_tls_profile(SocketAddress(endpoints[0].address)));
+    ASSERT_EQ("SAFARI", test::mock_ping_sockets::get_tcp_tls_profile(SocketAddress(relays[0].address)));
 }
 
 TEST_F(LocationsPingerRunnerOfflineTest, QuicToTlsFallbackOffline) {

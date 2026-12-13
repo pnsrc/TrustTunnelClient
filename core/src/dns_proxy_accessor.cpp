@@ -33,22 +33,15 @@ static dns::DnsProxySettings make_dns_proxy_settings(const DnsProxyAccessor::Par
 
     std::transform(parameters.upstreams.begin(), parameters.upstreams.end(), std::back_inserter(settings.upstreams),
             [id = 0, outbound_interface, &bootstrap_dns](const DnsProxyAccessor::Upstream &upstream) mutable {
-                IpAddress resolved_host;
+                std::vector<IpAddress> resolved_hosts;
                 if (upstream.resolved_host.has_value()) {
-                    uint8_t *data = nullptr;
-                    if (upstream.resolved_host->is_ipv4()) {
-                        data = resolved_host.emplace<Ipv4Address>().data();
-                    } else {
-                        data = resolved_host.emplace<Ipv6Address>().data();
-                    }
-                    auto ip = upstream.resolved_host->addr();
-                    std::copy(ip.data(), ip.data() + ip.size(), data);
+                    resolved_hosts.emplace_back(upstream.resolved_host->addr_variant());
                 }
 
                 return dns::UpstreamOptions{
                         .address = upstream.address,
                         .bootstrap = bootstrap_dns,
-                        .resolved_server_ip = resolved_host,
+                        .resolved_server_ips = std::move(resolved_hosts),
                         .id = id++,
                         .outbound_interface =
                                 (outbound_interface != 0) ? IfIdVariant(outbound_interface) : std::monostate{},
@@ -107,6 +100,13 @@ bool DnsProxyAccessor::start() {
         return false;
     }
 
+#ifndef __ANDROID__
+    if (vpn_network_manager_get_tunnel_active() && vpn_network_manager_get_outbound_interface() == 0) {
+        log_accessor(this, err, "Cannot start DNS proxy without an outbound interface while tunnel is active");
+        return false;
+    }
+#endif // __ANDROID__
+
     m_dns_proxy = std::make_unique<dns::DnsProxy>();
     auto [ok, msg] = m_dns_proxy->init(make_dns_proxy_settings(m_parameters),
             {
@@ -123,13 +123,26 @@ bool DnsProxyAccessor::start() {
                             sk_X509_push(chain, d2i_X509(nullptr, (const unsigned char **) &d, (long) c.size()));
                         }
 
+                        CertVerifyCtx ctx{cert.get(), chain};
                         int verify_result = m_parameters.cert_verify_handler.func(
                                 // server name and ip are already verified by the DNS proxy
-                                nullptr, nullptr, {cert.get(), chain}, m_parameters.cert_verify_handler.arg);
+                                nullptr, nullptr, ctx, m_parameters.cert_verify_handler.arg);
 
                         sk_X509_pop_free(chain, &X509_free);
                         return (verify_result > 0) ? std::nullopt : std::make_optional("Verification failed");
                     },
+#if defined(__APPLE__)
+                    .check_local_network_permission =
+                            [this](const dns::CheckLocalNetworkPermissionEvent &event) {
+                                log_accessor(this, info,
+                                        "DNS query failed, possibly due to the missing Local Network permission: "
+                                        "upstream {}, bootstrap failed: {}",
+                                        event.upstream_id, event.bootstrap_failed);
+                                if (m_parameters.check_local_network_permission) {
+                                    m_parameters.check_local_network_permission();
+                                }
+                            },
+#endif // __APPLE__
             });
 
     if (!ok) {

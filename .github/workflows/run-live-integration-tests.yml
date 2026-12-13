@@ -9,14 +9,17 @@ jobs:
   build-binaries:
     name: Build binaries
     if: github.repository == 'AdGuardSoftwareLimited/trusttunnel-client'
+    # Builds take ~6 minutes; the default limit for self-hosted runners is 24 hours.
+    timeout-minutes: 45
     runs-on:
       - ephemeral
       - ephemeral-linux
-      - ${{ vars.BUILD_IMAGE_VERSION_CORELIBS_BUILDER }}
+      - registry.int.agrd.dev/linux/corelibs-builder:@edge
       - ephemeral-limit-memory-8192
       - ephemeral-limit-cpu-6
+      - ephemeral-job-key-${{ github.run_id }}-${{ github.job }}-${{ strategy.job-index || 0 }}
     container:
-      image: adguard/core-libs:2.10
+      image: adguard/core-libs:2.15
     steps:
       - name: Checkout client
         uses: actions/checkout@v6
@@ -56,16 +59,19 @@ jobs:
 
   run-tests:
     name: Run live integration tests
-    needs: build-binaries
+    needs: [build-binaries]
     if: github.repository == 'AdGuardSoftwareLimited/trusttunnel-client'
+    # The checks take ~2 minutes; the timeout only catches a hung run.
+    timeout-minutes: 30
     runs-on:
       - ephemeral
       - ephemeral-linux
-      - ${{ vars.BUILD_IMAGE_VERSION_CORELIBS_BUILDER }}
+      - registry.int.agrd.dev/linux/corelibs-builder:@edge
       - ephemeral-limit-memory-8192
       - ephemeral-limit-cpu-6
+      - ephemeral-job-key-${{ github.run_id }}-${{ github.job }}-${{ strategy.job-index || 0 }}
     container:
-      image: adguard/core-libs-testing:2.10.0
+      image: adguard/core-libs-testing:2.15.0
       options: --privileged
     strategy:
       fail-fast: false

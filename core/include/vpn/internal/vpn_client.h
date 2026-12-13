@@ -58,6 +58,10 @@ enum Event {
                                 and  only for connections routed through a VPN endpoint) */
     EVENT_CONNECTION_CLOSED, /** Raised when a connection is closed (raised with `VpnTunnelConnectionClosedEvent`) */
     EVENT_CONNECTION_INFO,   /** Notifies that connection info is ready (raised with `VpnConnectionInfoEvent`) */
+#ifdef __APPLE__
+    EVENT_CHECK_LOCAL_NETWORK_PERMISSION, /** Raised when a DNS query fails in a way that may indicate that the
+                                             application is missing the Local Network permission (raised with null) */
+#endif                                    // __APPLE__
 };
 
 struct Handler {
@@ -168,6 +172,7 @@ public:
     bool exclusions_tcp_early_ack_enabled = false;
     bool exclusions_preresolve_enabled = false;
     uint32_t exclusions_preresolve_max_queries = 1;
+    PortRangeSet exclusions_scannable_ports;
     std::shared_ptr<ServerUpstream> endpoint_upstream;  // upstream for connections routed through vpn
     std::shared_ptr<ServerUpstream> bypass_upstream;    // upstream for bypassed connections
     std::shared_ptr<ClientListener> client_listener;    // client listener
@@ -193,7 +198,7 @@ public:
     VpnMode exclusions_mode = VPN_MODE_GENERAL;
 
     // One of these is handed off from the pinger. An upstream can then snatch it up.
-    ag::DeclPtr<QuicConnector, &quic_connector_destroy> quic_connector;
+    std::unique_ptr<QuicConnectorResult> quic_connector;
     ag::DeclPtr<TcpSocket, &tcp_socket_destroy> tcp_socket;
 };
 

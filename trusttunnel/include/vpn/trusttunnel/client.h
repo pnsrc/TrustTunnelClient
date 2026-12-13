@@ -30,22 +30,33 @@ struct VpnCallbacks {
     std::function<void(VpnTunnelConnectionStatsEvent *)> tunnel_stats_handler;
 };
 
+// Not thread-safe: callers must serialize calls to the public methods.
 class TrustTunnelClient {
 private:
     class FileHandler {
     public:
         explicit FileHandler(std::string_view filename)
                 : m_filename(filename)
-                , m_file(std::fopen(filename.data(), "w")) {
+                , m_file(open_log_file(filename)) {
         }
         ~FileHandler() {
-            std::fclose(m_file);
+            if (m_file != nullptr) {
+                std::fclose(m_file);
+            }
         }
         FILE *get_file() {
             return m_file;
         }
 
     private:
+        // Truncate the log on the first open of the process and append on every later one (e.g.
+        // after a configuration reload), so a reload keeps the previous entries while repeated
+        // process starts do not grow the file without bound.
+        static FILE *open_log_file(std::string_view filename) {
+            static std::atomic_bool first_open{true};
+            return std::fopen(filename.data(), first_open.exchange(false) ? "w" : "a");
+        }
+
         std::string m_filename;
         FILE *m_file;
     };
@@ -68,15 +79,22 @@ public:
 
     using ListenerSettings = std::variant<AutoSetup, UseTunnelFd, UseProcessPackets>;
 
+    struct ConnectOptions {
+        /// If true, failures during initial connection establishment enter the recovery algorithm
+        /// (`VPN_CRP_FALL_INTO_RECOVERY`) instead of retrying a fixed number of times
+        /// (`VPN_CRP_SEVERAL_ATTEMPTS`).
+        bool fall_into_recovery = false;
+    };
+
     /**
      * Establish VPN connection
-     * @param timeout Timeout for endpoint connection establishment
      * @param listener_settings If set to `AutoSetup`, automatically create a tunnel or socks based on config.
      *                          If set to `UseTunnelFd`, use provided fd for packet processing.
      *                          If set to `UseProcessPackets`, use `processClientPackets` and `VPN_EVENT_CLIENT_OUTPUT`
      *                              to process packets.
+     * @param options Connection options.
      */
-    Error<ConnectResultError> connect(ListenerSettings listener_settings);
+    Error<ConnectResultError> connect(ListenerSettings listener_settings, ConnectOptions options);
     Error<ConnectResultError> set_system_dns();
 
     int disconnect();
@@ -91,9 +109,9 @@ public:
     ~TrustTunnelClient();
 
 private:
-    Error<ConnectResultError> connect_impl(ListenerSettings listener_settings);
-    Error<ConnectResultError> vpn_runner(ListenerSettings listener_settings);
-    Error<ConnectResultError> connect_to_server();
+    Error<ConnectResultError> connect_impl(ListenerSettings listener_settings, ConnectOptions options);
+    Error<ConnectResultError> vpn_runner(ListenerSettings listener_settings, ConnectOptions options);
+    Error<ConnectResultError> connect_to_server(ConnectOptions options);
 
     VpnListener *make_tun_listener(ListenerSettings listener_settings);
     VpnListener *make_socks_listener(ListenerSettings listener_settings);

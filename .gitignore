@@ -1,5 +1,6 @@
 cmake-build-*/
 build/
+env/
 .idea/
 .vscode/
 .DS_Store
@@ -21,3 +22,7 @@ cmake/conan_provider.cmake
 env/
 .env/
 .venv/
+# Version files generated at build time from templates by cmake/version.cmake.
+# Never committed.
+trusttunnel/include/vpn/trusttunnel/version.h
+trusttunnel/trusttunnel_client.rc

@@ -30,6 +30,7 @@ set(SOURCE_FILES
         ${NET_SOURCE_DIR}/quic_utils.cpp
         ${NET_SOURCE_DIR}/os_tunnel.cpp
         ${NET_SOURCE_DIR}/tls13_utils.cpp
+        ${NET_SOURCE_DIR}/tls_client_random_auth_key.cpp
         ${NET_SOURCE_DIR}/quic_connector.cpp
     )
 
@@ -65,9 +66,6 @@ find_package(OpenSSL REQUIRED)
 find_package(libevent REQUIRED)
 find_package(magic_enum REQUIRED)
 find_package(ngtcp2 REQUIRED)
-if (NOT DISABLE_HTTP3)
-    find_package(quiche REQUIRED)
-endif()
 
 if(NOT TARGET vpnlibs_common)
     add_subdirectory(${VPN_LIB_DIR}/common ${CMAKE_BINARY_DIR}/common)
@@ -88,12 +86,7 @@ else()
         target_link_libraries(vpnlibs_net "-framework CoreFoundation" "-framework Security")
     endif ()
 endif()
-if (NOT DISABLE_HTTP3)
-    target_link_libraries(vpnlibs_net quiche::quiche)
-    if (WIN32)
-        target_link_libraries(vpnlibs_net BCrypt) # Quiche requirement
-    endif()
-else()
+if (DISABLE_HTTP3)
     target_compile_definitions(vpnlibs_net PRIVATE DISABLE_HTTP3)
 endif()
 
@@ -119,6 +112,10 @@ add_unit_test(test_tls_parse "${TEST_DIR}" "" FALSE FALSE)
 add_unit_test(test_ping_offline "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
 add_live_test(test_ping "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
 add_unit_test(test_quic_parse "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
+add_unit_test(test_udp_socket "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
+if (NOT DISABLE_HTTP3)
+    add_unit_test(test_quic_connector "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
+endif ()
 add_unit_test(test_locations_pinger_offline "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
 add_unit_test(test_locations_pinger_runner_offline "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
 add_live_test(test_locations_pinger "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
@@ -126,3 +123,5 @@ add_live_test(test_locations_pinger_runner "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}
 add_unit_test(test_dns_utils "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
 add_unit_test(test_tls_serialize "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
 add_unit_test(test_net_utils "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
+add_unit_test(test_tls_client_random_auth_key "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)
+add_unit_test(test_network_manager "${TEST_DIR}" "${TEST_EXTRA_INCLUDES}" TRUE TRUE)

@@ -10,13 +10,13 @@ set(TARGET_OS "macos" CACHE STRING "Target OS")
 string(TOLOWER "${TARGET_OS}" TARGET_OS)
 
 if (CMAKE_OSX_SYSROOT STREQUAL "iphonesimulator")
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum iOS deployment version")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum iOS deployment version")
     set(INFOPLIST_FILE "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.ios")
 elseif ("${TARGET_OS}" STREQUAL "macos")
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum macOS deployment version")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment version")
     set(INFOPLIST_FILE "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.macos")
 elseif ("${TARGET_OS}" STREQUAL "ios")
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum iOS deployment version")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum iOS deployment version")
     set(CMAKE_XCODE_ATTRIBUTE_BITCODE_GENERATION_MODE bitcode CACHE INTERNAL "")
     add_compile_options(-fembed-bitcode)
     set(INFOPLIST_FILE "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.ios")
@@ -47,14 +47,18 @@ add_library(${PROJECT_NAME} SHARED
     PersistentRingBuffer.mm
     DeepLink.h
     DeepLink.mm
+    Subscription.h
+    Subscription.mm
     module.modulemap
 )
 
 set_target_properties(${PROJECT_NAME} PROPERTIES
     FRAMEWORK TRUE
     FRAMEWORK_VERSION A
-    VERSION 1.1.4
-    PUBLIC_HEADER "VpnClient.h;Logger.h;DeepLink.h;PersistentRingBuffer.h"
+    # Resolved by cmake/version.cmake (included via the add_subdirectory above).
+    # The Mach-O VERSION must be numeric, so use the core X.Y.Z.
+    VERSION ${TT_CLIENT_VERSION_CORE}
+    PUBLIC_HEADER "VpnClient.h;Logger.h;DeepLink.h;Subscription.h;PersistentRingBuffer.h"
     MACOSX_FRAMEWORK_INFO_PLIST "${INFOPLIST_FILE}"
     MACOSX_FRAMEWORK_IDENTIFIER com.adguard.TrustTunnel.VpnClientFramework
     INSTALL_NAME_DIR "@rpath"

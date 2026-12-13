@@ -16,6 +16,7 @@ Usage:
 """
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -50,6 +51,38 @@ def remove_dir_if_exists(dir_path):
         shutil.rmtree(dir_path, onerror=on_rm_tree_error)
 
 
+def revision_for_version(version):
+    """
+    Map a Conan package version to the git revision to check out.
+
+    Versions are produced by `git describe` and come in two shapes:
+      * a plain release tag, e.g. `8.1.39`      -> check out tag `v8.1.39`
+      * a snapshot `<tag>-<n>-g<rev>`, e.g.
+        `2.8.58-2-g2c375f1c`                     -> check out the commit `<rev>`
+
+    This mirrors how the dns-libs/native_libs_common recipes resolve their
+    source revision, so `git describe` in `export_conan.sh` reports exactly the
+    requested version.
+    """
+    described = re.search(r"-g([0-9a-f]+)$", version)
+    if described:
+        return described.group(1)
+    return "v" + version
+
+
+def export_conan(repo_dir, version):
+    """
+    Check out the revision matching `version` and export the package to the
+    local Conan cache. `export_conan.sh` derives the version from `git describe`
+    (it no longer accepts a version argument), so the checked-out revision is
+    what determines the exported version.
+    """
+    subprocess.run(["git", "-C", repo_dir, "checkout", revision_for_version(version)],
+                   check=True)
+    subprocess.run(["conan", "export", ".", "--user", "adguard", "--channel", "oss",
+                    "--version", version], check=True, cwd=repo_dir)
+
+
 with open(os.path.join(project_dir, "conanfile.py"), "r") as file:
     for line in map(str.strip, file.readlines()):
         if line.startswith('self.requires("native_libs_common/') \
@@ -63,13 +96,9 @@ dns_libs_dir = os.path.join(work_dir, dns_libs_dir_name)
 remove_dir_if_exists(dns_libs_dir)
 try:
     subprocess.run(["git", "clone", dns_libs_url, dns_libs_dir], check=True)
+    subprocess.run(["git", "-C", dns_libs_dir, "checkout",
+                    revision_for_version(dns_libs_version)], check=True)
     os.chdir(dns_libs_dir)
-
-    # Check out the exact version required by the project. DnsLibs'
-    # `export_conan.sh` always exports the latest available tag (ignoring its
-    # argument), so it cannot produce an older pinned version once master moves
-    # ahead. Pin to the tag and export the recipe explicitly instead.
-    subprocess.run(["git", "checkout", f"v{dns_libs_version}"], check=True)
 
     with open("conanfile.py", "r") as file:
         for line in map(str.strip, file.readlines()):
@@ -90,16 +119,12 @@ nlc_dir = os.path.join(work_dir, nlc_dir_name)
 remove_dir_if_exists(nlc_dir)
 try:
     subprocess.run(["git", "clone", nlc_url, nlc_dir], check=True)
-    os.chdir(nlc_dir)
 
-    # export_conan.sh is a shell wrapper that pip-installs requirements and runs
-    # export_conan.py. Invoke that Python entrypoint directly so bootstrapping
-    # also works on Windows runners, which cannot exec a `.sh` file.
-    nlc_scripts = os.path.join(nlc_dir, "scripts")
-    subprocess.run([sys.executable, "-m", "pip", "install", "-r",
-                    os.path.join(nlc_scripts, "requirements.txt")], check=True)
+    seen = set()
     for v in nlc_versions:
-        subprocess.run(["git", "checkout", "master"], check=True)
-        subprocess.run([sys.executable, os.path.join(nlc_scripts, "export_conan.py"), v], check=True)
+        if v in seen:
+            continue
+        seen.add(v)
+        export_conan(nlc_dir, v)
 finally:
     remove_dir_if_exists(nlc_dir)

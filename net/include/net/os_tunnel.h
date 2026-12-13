@@ -15,6 +15,7 @@
 #include "common/error.h"
 #include "common/socket_address.h"
 #include "common/utils.h"
+#include "net/network_manager.h"
 #include "vpn/platform.h"
 #include "vpn/utils.h"
 
@@ -109,6 +110,13 @@ WIN_EXPORT void *vpn_linux_tunnel_create(VpnOsTunnelSettings *settings);
  * Destroy Linux tunnel.
  */
 WIN_EXPORT void vpn_linux_tunnel_destroy(void *linux_tunnel);
+
+/**
+ * Get the file descriptor of the Linux TUN device.
+ * @param linux_tunnel Tunnel object returned by @ref vpn_linux_tunnel_create
+ * @return File descriptor, or -1 on error.
+ */
+WIN_EXPORT int vpn_linux_tunnel_get_fd(void *linux_tunnel);
 #endif
 
 #ifdef _WIN32
@@ -191,6 +199,9 @@ public:
     VpnOsTunnel &operator=(VpnOsTunnel &&) = delete;
 
 protected:
+    void mark_tunnel_active();
+    void clear_tunnel_active();
+
     void init_settings(const VpnOsTunnelSettings *settings) {
         m_settings.reset(vpn_os_tunnel_settings_clone(settings));
     }
@@ -199,6 +210,7 @@ protected:
     uint32_t m_if_index = 0;
     bool m_system_dns_setup_success = false;
     bool m_ipv6_available = false;
+    VpnTunnelActivityToken m_tunnel_activity_token = VPN_TUNNEL_ACTIVITY_TOKEN_INVALID;
 };
 
 #ifdef __linux__

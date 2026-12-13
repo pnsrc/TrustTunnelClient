@@ -23,7 +23,6 @@
 #include "common/logger.h"
 #include "common/net_utils.h"
 #include "net/network_manager.h"
-#include "net/quic_connector.h"
 #include "net/tcp_socket.h"
 #include "net/utils.h"
 #include "vpn/event_loop.h"
@@ -318,7 +317,12 @@ static void do_report(void *arg) {
         if (it->best_result_ms.has_value()) {
             result.is_quic = it->use_quic;
             if (self->handoff) {
-                result.conn_state = it->use_quic ? (void *) it->quic_connector.release() : it->tcp_socket.release();
+                auto qr = it->quic_connector ? quic_connector_get_result(it->quic_connector.get()) : nullptr;
+                if (it->use_quic && qr) {
+                    result.conn_state = qr.release();
+                } else {
+                    result.conn_state = it->tcp_socket.release();
+                }
             }
             if (it->relay->address.sa_family) {
                 result.relay = it->relay.get();
@@ -592,7 +596,7 @@ Ping *ping_start(const PingInfo *info, PingHandler handler) {
     constexpr auto TIMEOUT_MULTIPLIER = 10;
     self->quic_max_idle_timeout_ms = info->quic_max_idle_timeout_ms ? info->quic_max_idle_timeout_ms
                                                                     : TIMEOUT_MULTIPLIER * DEFAULT_PING_TIMEOUT_MS;
-    self->quic_version = info->quic_version ? info->quic_version : QUICHE_PROTOCOL_VERSION;
+    self->quic_version = info->quic_version;
 #endif
 
     constexpr uint32_t DEFAULT_IF_IDX = 0;
@@ -658,6 +662,13 @@ const char *ping_get_id(const Ping *ping) {
     return ping->id.c_str();
 }
 
+// Uint8View over an AG_ARRAY_OF byte array. AG_ARRAY_OF(T) expands to a fresh
+// anonymous struct at every use, so the helper is templated over the {data, size} shape.
+template <typename BytesArray>
+static U8View array_of_view(const BytesArray &arr) {
+    return {arr.data, arr.size};
+}
+
 bool conn_prepare(Ping *ping, PingConn *conn) {
     conn->socket_error = 0;
     if (!conn->use_quic) {
@@ -667,6 +678,7 @@ bool conn_prepare(Ping *ping, PingConn *conn) {
                 .timeout = Millis{ping->round_timeout_ms},
                 .socket_manager = ping->network_manager->socket,
                 .read_threshold = TCP_READ_THRESHOLD,
+                .log_prefix = ping->id,
 #ifdef _WIN32
                 .record_estats = TCP_RECORD_ESTATS,
 #endif // _WIN32
@@ -683,6 +695,7 @@ bool conn_prepare(Ping *ping, PingConn *conn) {
                 .ev_loop = ping->loop,
                 .handler = {quic_connector_handler, conn},
                 .socket_manager = ping->network_manager->socket,
+                .log_prefix = ping->id,
         };
         conn->quic_connector.reset(quic_connector_create(&parameters));
         if (!conn->quic_connector) {
@@ -693,17 +706,32 @@ bool conn_prepare(Ping *ping, PingConn *conn) {
     }
     Uint8View alpn_protos = conn->use_quic ? Uint8View{QUIC_H3_ALPN_PROTOS, std::size(QUIC_H3_ALPN_PROTOS)}
                                            : Uint8View{TCP_TLS_ALPN_PROTOS, std::size(TCP_TLS_ALPN_PROTOS)};
-    U8View endpoint_data = conn->relay->address.sa_family
-            ? Uint8View{conn->relay->additional_data.data, conn->relay->additional_data.size}
-            : Uint8View{conn->endpoint->additional_data.data, conn->endpoint->additional_data.size};
-    auto client_random_data = conn->relay->address.sa_family
-            ? Uint8View{conn->relay->tls_client_random.data, conn->relay->tls_client_random.size}
-            : Uint8View{conn->endpoint->tls_client_random.data, conn->endpoint->tls_client_random.size};
-    auto client_random_mask = conn->relay->address.sa_family
-            ? Uint8View{conn->relay->tls_client_random_mask.data, conn->relay->tls_client_random_mask.size}
-            : Uint8View{conn->endpoint->tls_client_random_mask.data, conn->endpoint->tls_client_random_mask.size};
+    // When the target has a relay address, the relay-specific TLS settings take
+    // over from the endpoint ones as a whole set.
+    U8View endpoint_data;
+    U8View client_random_data;
+    U8View client_random_mask;
+    U8View client_random_auth_key;
+    VpnTlsProfile tls_profile;
+    if (conn->relay->address.sa_family != 0) {
+        const VpnRelay &relay = *conn->relay;
+        endpoint_data = array_of_view(relay.additional_data);
+        client_random_data = array_of_view(relay.tls_client_random);
+        client_random_mask = array_of_view(relay.tls_client_random_mask);
+        client_random_auth_key = array_of_view(relay.tls_client_random_auth_key);
+        tls_profile = relay.tls_profile;
+    } else {
+        const VpnEndpoint &endpoint = *conn->endpoint;
+        endpoint_data = array_of_view(endpoint.additional_data);
+        client_random_data = array_of_view(endpoint.tls_client_random);
+        client_random_mask = array_of_view(endpoint.tls_client_random_mask);
+        client_random_auth_key = array_of_view(endpoint.tls_client_random_auth_key);
+        tls_profile = endpoint.tls_profile;
+    }
     auto ssl_result = make_ssl(nullptr, nullptr, alpn_protos, conn->endpoint->name,
-            conn->use_quic ? MSPT_QUICHE : MSPT_TLS, endpoint_data, client_random_data, client_random_mask);
+            conn->use_quic ? MSPT_NGTCP2 : MSPT_TLS, endpoint_data, client_random_data, client_random_mask,
+            client_random_auth_key, to_tls_client_profile(tls_profile));
+
     if (!std::holds_alternative<SslPtr>(ssl_result)) {
         assert(std::holds_alternative<std::string>(ssl_result));
         log_conn(ping, conn, dbg, "Failed to create an SSL object: {}", std::get<std::string>(ssl_result));
@@ -715,6 +743,12 @@ bool conn_prepare(Ping *ping, PingConn *conn) {
 
 void conn_protect_socket(PingConn *conn, SocketProtectEvent *event) {
 #ifndef _WIN32
+#ifndef __ANDROID__
+    if (conn->bound_if == 0 && vpn_network_manager_get_tunnel_active()) {
+        event->result = -1;
+        return;
+    }
+#endif // #ifndef __ANDROID__
     if (conn->bound_if != 0) {
 #ifdef __MACH__
         int option = (event->peer->sa_family == AF_INET) ? IP_BOUND_IF : IPV6_BOUND_IF;
