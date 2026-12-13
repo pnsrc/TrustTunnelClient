@@ -9,7 +9,7 @@ let variants = [
 ]
 for (name, pixels) in variants {
     guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
-                                     samplesPerPixel: 4, hasAlpha: true, colorSpaceName: .deviceRGB,
+                                     samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                      bytesPerRow: 0, bitsPerPixel: 0),
           let ctx = NSGraphicsContext(bitmapImageRep: rep)
     else { throw CocoaError(.fileWriteUnknown) }

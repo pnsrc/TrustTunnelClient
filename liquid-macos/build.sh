@@ -24,7 +24,7 @@ cargo "+$TOOLCHAIN" build --manifest-path "$ROOT/openflux-rust/Cargo.toml" --loc
 xcrun swiftc -swift-version 5 -parse-as-library -O -sdk "$SDK" -target "${ARCH}-apple-macos15.0" \
     -import-objc-header "$ROOT/openflux-rust/include/firetunnel.h" \
     "$HERE/Sources/FireTunnel.swift" "$CARGO_TARGET_DIR/$TARGET/release/libopenflux_rust.a" \
-    -framework SwiftUI -framework AppKit -framework Security -framework CoreFoundation -lSystem \
+    -framework SwiftUI -framework AppKit -framework Security -framework CoreFoundation \
     -o "$APP/Contents/MacOS/FireTunnel"
 cp "$HERE/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/openflux-rust/LICENSE" "$APP/Contents/Resources/LICENSE.txt"
