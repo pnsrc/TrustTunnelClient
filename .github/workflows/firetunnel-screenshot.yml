@@ -1,0 +1,30 @@
+name: FireTunnel Windows native screenshot
+on:
+  push:
+    branches: ['desktop-rust-screenshot']
+    paths: ['desktop-rust/capture-native.ps1', '.github/workflows/firetunnel-screenshot.yml']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build native client
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 build --locked --release --manifest-path desktop-rust/Cargo.toml --bin firetunnel-rust
+      - name: Capture the visible Windows app
+        shell: pwsh
+        run: ./desktop-rust/capture-native.ps1 -Executable ./desktop-rust/target/release/firetunnel-rust.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FireTunnel-Rust-native-screenshots
+          path: screens/*.png
+          if-no-files-found: error
