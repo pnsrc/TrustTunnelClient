@@ -23,4 +23,17 @@
   <ItemGroup Condition="'$(RustCore)' != ''">
     <Content Include="$(RustCore)" Link="openflux_rust.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
   </ItemGroup>
+  <!-- WindowsAppSDK #6720: MRT Core generates the unpackaged application's PRI,
+       but some SDK versions do not put it in dotnet publish's output. -->
+  <Target Name="PublishUnpackagedFireTunnelPri"
+          BeforeTargets="ComputeResolvedFilesToPublishList"
+          DependsOnTargets="$(GenerateProjectPriFile)">
+    <ItemGroup Condition="Exists('$(ProjectPriFullPath)')">
+      <ResolvedFileToPublish Remove="$(ProjectPriFullPath)" />
+      <ResolvedFileToPublish Include="$(ProjectPriFullPath)">
+        <RelativePath>$(ProjectPriFileName)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
 </Project>
