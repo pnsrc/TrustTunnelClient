@@ -1,0 +1,60 @@
+name: FireTunnel Native OpenFlux Rust
+on:
+  push:
+    branches: ['native-openflux-rust']
+    paths: ['openflux-rust/**', '.github/workflows/native-openflux-rust.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  windows-native:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build native CLI fixture and desktop
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 fmt --manifest-path openflux-rust/Cargo.toml --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 test --locked --manifest-path openflux-rust/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 build --locked --release --manifest-path openflux-rust/Cargo.toml --bins
+      - name: Verify the native tunnel against the official OpenFlux exit
+        shell: pwsh
+        run: |
+          python -c "import sys; from pathlib import Path; sys.path.insert(0,'scripts'); from stage_windows_runtime import OPENFLUX,pinned; Path('fixture-exit.exe').write_bytes(pinned(OPENFLUX))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python openflux-rust/smoke.py openflux-rust/target/release/openflux-rust.exe fixture-exit.exe
+      - name: Verify the native window and capture screenshot
+        shell: pwsh
+        run: |
+          $desktop = "./openflux-rust/target/release/desktop.exe"
+          $p = Start-Process $desktop -ArgumentList --smoke-test -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw "Win32 smoke timed out" }
+          if ($p.ExitCode -ne 0) { throw "Win32 smoke failed: $($p.ExitCode)" }
+          ./openflux-rust/capture-native.ps1 -Executable $desktop -Out ./rust-artifacts
+      - name: Package one desktop executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ./dist-native | Out-Null
+          Copy-Item ./openflux-rust/target/release/desktop.exe ./dist-native/FireTunnel-Native.exe
+          Copy-Item ./openflux-rust/README.md,./openflux-rust/LICENSE ./dist-native
+          $file = "FireTunnel-Native-0.1.0-Windows-x64.zip"
+          Compress-Archive -Path ./dist-native/* -DestinationPath "./rust-artifacts/$file"
+          $hash = (Get-FileHash "./rust-artifacts/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $file" | Set-Content ./rust-artifacts/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FireTunnel-Native-OpenFlux-Windows-x64
+          path: rust-artifacts/*
+          if-no-files-found: error
