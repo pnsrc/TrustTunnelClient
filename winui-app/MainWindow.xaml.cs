@@ -65,12 +65,15 @@ public sealed partial class MainWindow : Window
             Shell.Loaded += (_, _) =>
             {
                 bool healthy = !_missingCore && TryCore(Native.Status) == 0
-                    && TryCore(() => Native.StartTrust("", "", "", "", "", "", LocalPort)) == -1;
+                    && TryCore(() => Native.StartTrust("", "", "", "", "", "", LocalPort)) == -1
+                    && DashboardNative.Status(IntPtr.Zero, 0) > 0 && DashboardProfiles is not null;
                 App.Trace($"Window loaded; native status check passed: {healthy}");
                 Environment.Exit(healthy ? 0 : 42);
             };
         if (Environment.GetCommandLineArgs().Contains("--trusttunnel")) ProtocolChoice.SelectedIndex = 1;
         ApplyProtocol();
+        if (File.Exists(Path.Combine(EnrollmentPath, "enrollment-v1.bin")))
+            TryCore(() => DashboardNative.Init(EnrollmentPath, "FireTunnel Windows"));
         ReadStatus();
         _timer.Start();
     }

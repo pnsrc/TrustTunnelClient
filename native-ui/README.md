@@ -28,3 +28,29 @@ Windows uses the [same Rust C ABI](../openflux-rust/include/firetunnel.h) via
 a DLL; on macOS the core is statically linked. The Mac build has a development
 signature, not Apple notarization. This does not replace the Qt client or
 Android app.
+
+## 0.4: profiles from the FireTunnel dashboard
+
+Choose **Кабинет** in either desktop app. Paste a `firetunnel://enroll?url=…`
+or HTTPS enrollment link and explicitly click the enrollment button. This
+registers this installation as its own device, using a stable random
+installation ID. No request goes to a hard-coded enrollment host. The request
+uses the Android contract (HTTPS POST with `fingerprint` and `name`, TOML in
+the successful response). Redirects are not followed.
+
+Select the imported profile and connect from the same panel. Saved profiles
+are checked on startup, before connecting and about every 30 minutes while
+the app is open. An explicit refresh is available; requests for the same
+profile are spaced at least a minute apart. A 403/404 removes the local
+profile and stops the connection only when that profile owns it. Rate
+limiting and temporary failure leave the last valid profile intact.
+
+The links and TOML are stored encrypted with a key in Windows Credential
+Manager or the macOS Keychain. Links, usernames and passwords are not listed
+in status snapshots or logs. **Удалить локально** does not revoke a device in
+the dashboard. Use the dashboard if you intend to revoke it server-side.
+
+Supports profiles that can run with the current native TrustTunnel HTTP/2
+TCP core. Profiles requiring HTTP/3 or a custom ClientHello authentication
+key are reported as unsupported. This release adds clipboard import; it
+does not register the deep-link scheme with Windows or provide a QR scanner.

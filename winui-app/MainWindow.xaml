@@ -48,10 +48,13 @@
                         <TextBlock Text="Твой туннель" FontSize="42" FontWeight="SemiBold" Foreground="{StaticResource Ink}" />
                         <TextBlock Text="Прямой зашифрованный канал для выбранных приложений." Style="{StaticResource Meta}" FontSize="14" />
                     </StackPanel>
-                    <Border CornerRadius="20" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,7,0,0"
-                            Padding="11,6" Background="#226CECD8" BorderBrush="#3B6CECD8" BorderThickness="1">
-                        <TextBlock x:Name="ProtocolBadge" Text="OPENFLUX  /  DIRECT" Foreground="{StaticResource Accent}" FontSize="10" FontWeight="SemiBold" CharacterSpacing="85" />
-                    </Border>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,7,0,0" Spacing="8">
+                        <Border CornerRadius="20" Padding="11,6" Background="#226CECD8" BorderBrush="#3B6CECD8" BorderThickness="1" VerticalAlignment="Center">
+                            <TextBlock x:Name="ProtocolBadge" Text="OPENFLUX  /  DIRECT" Foreground="{StaticResource Accent}" FontSize="10" FontWeight="SemiBold" CharacterSpacing="85" />
+                        </Border>
+                        <Button x:Name="DashboardProfiles" Content="Кабинет" Click="OpenDashboard" Padding="12,5"
+                                automation:AutomationProperties.AutomationId="DashboardProfiles" />
+                    </StackPanel>
                 </Grid>
                 <Border Grid.Row="1" Padding="24,22" CornerRadius="22" Background="#BA101E30" BorderThickness="1" BorderBrush="#36446175">
                     <StackPanel Spacing="16">
@@ -172,7 +175,7 @@
                     <Ellipse Fill="#FF71EAD5" Opacity=".7" Width="5" Height="5" />
                     <TextBlock Text="Ядро Rust · Windows WinUI 3" Foreground="{StaticResource Muted}" FontSize="11" />
                 </StackPanel>
-                <TextBlock Text="FIRETUNNEL   0.3" Foreground="{StaticResource Muted}" FontSize="10" CharacterSpacing="120"
+                <TextBlock Text="FIRETUNNEL   0.4" Foreground="{StaticResource Muted}" FontSize="10" CharacterSpacing="120"
                            HorizontalAlignment="Right" VerticalAlignment="Center" />
             </Grid>
         </Border>

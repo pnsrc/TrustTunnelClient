@@ -1,7 +1,7 @@
 name: FireTunnel Liquid Glass macOS
 on:
   push:
-    branches: ['liquid-macos-ui', 'firetunnel-native-ui', 'native-trusttunnel']
+    branches: ['liquid-macos-ui', 'firetunnel-native-ui', 'native-trusttunnel', 'desktop-enrollment']
     paths: ['liquid-macos/**', 'openflux-rust/**', '.github/workflows/firetunnel-liquid-macos.yml']
   workflow_dispatch:
 
@@ -29,13 +29,13 @@ jobs:
       - name: Package signed development bundle
         run: |
           cd dist-liquid-macos
-          ditto -c -k --sequesterRsrc --keepParent FireTunnel.app FireTunnel-0.3.0-macOS-arm64.zip
-          shasum -a 256 FireTunnel-0.3.0-macOS-arm64.zip > SHA256SUMS.txt
+          ditto -c -k --sequesterRsrc --keepParent FireTunnel.app FireTunnel-0.4.0-macOS-arm64.zip
+          shasum -a 256 FireTunnel-0.4.0-macOS-arm64.zip > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: FireTunnel-Liquid-Glass-macOS
           path: |
-            dist-liquid-macos/FireTunnel-0.3.0-macOS-arm64.zip
+            dist-liquid-macos/FireTunnel-0.4.0-macOS-arm64.zip
             dist-liquid-macos/FireTunnel-Liquid-Glass.png
             dist-liquid-macos/SHA256SUMS.txt
           if-no-files-found: error

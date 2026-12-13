@@ -27,10 +27,12 @@ const TLS: i32 = -7;
 struct Desktop {
     state: i32,
     worker: Option<Arc<AtomicBool>>,
+    owner: Option<String>,
 }
 static DESKTOP: Mutex<Desktop> = Mutex::new(Desktop {
     state: IDLE,
     worker: None,
+    owner: None,
 });
 
 fn update(action: impl FnOnce(&mut Desktop)) {
@@ -95,7 +97,9 @@ unsafe fn start(
     }
     .to_owned();
     let secret = Zeroizing::new(secret.to_vec());
-    begin(move |stop| worker(&address, secret, &context, port, stop).map_err(map_io))
+    begin(None, move |stop| {
+        worker(&address, secret, &context, port, stop).map_err(map_io)
+    })
 }
 
 fn map_io(e: io::Error) -> i32 {
@@ -106,7 +110,10 @@ fn map_io(e: io::Error) -> i32 {
     }
 }
 
-fn begin(action: impl FnOnce(&AtomicBool) -> Result<(), i32> + Send + 'static) -> i32 {
+fn begin(
+    owner: Option<String>,
+    action: impl FnOnce(&AtomicBool) -> Result<(), i32> + Send + 'static,
+) -> i32 {
     let Ok(mut desktop) = DESKTOP.lock() else {
         return FAILED;
     };
@@ -115,6 +122,7 @@ fn begin(action: impl FnOnce(&AtomicBool) -> Result<(), i32> + Send + 'static) -
     }
     let stop = Arc::new(AtomicBool::new(false));
     desktop.worker = Some(stop.clone());
+    desktop.owner = owner;
     desktop.state = STARTING;
     let thread = std::thread::Builder::new()
         .name("firetunnel-native".into())
@@ -131,10 +139,12 @@ fn begin(action: impl FnOnce(&AtomicBool) -> Result<(), i32> + Send + 'static) -
                     }
                 };
                 desk.worker = None;
+                desk.owner = None;
             });
         });
     if thread.is_err() {
         desktop.worker = None;
+        desktop.owner = None;
         desktop.state = FAILED;
         return FAILED;
     }
@@ -184,7 +194,26 @@ unsafe fn start_trust(ptrs: [*const c_char; 6], port: u16) -> i32 {
         password: Zeroizing::new(password.into()),
         pem: pem.into(),
     };
-    begin(move |stop| {
+    start_trust_config(conf, None, port)
+}
+
+pub(crate) fn start_managed(conf: TrustConfig, id: String, port: u16) -> i32 {
+    start_trust_config(conf, Some(id), port)
+}
+
+pub(crate) fn stop_enrolled(id: &str) {
+    update(|desk| {
+        if desk.owner.as_deref() == Some(id) {
+            if let Some(worker) = &desk.worker {
+                worker.store(true, Relaxed);
+                desk.state = STOPPING;
+            }
+        }
+    });
+}
+
+fn start_trust_config(conf: TrustConfig, owner: Option<String>, port: u16) -> i32 {
+    begin(owner, move |stop| {
         trusttunnel::serve(conf, port, stop, || {
             update(|desk| {
                 if !stop.load(Relaxed) {
@@ -257,6 +286,32 @@ mod tests {
         net::TcpListener,
         time::{Duration, Instant},
     };
+    static DESKTOP_TEST: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn only_a_matching_revoked_profile_stops_the_session() {
+        let _test = DESKTOP_TEST.lock().unwrap();
+        let id = String::from("enroll_0123456789abcdef");
+        assert_eq!(
+            begin(Some(id.clone()), |stop| {
+                let end = Instant::now() + Duration::from_secs(3);
+                while !stop.load(Relaxed) && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(())
+            }),
+            0
+        );
+        stop_enrolled("enroll_ffffffffffffffff");
+        assert_eq!(ft_status(), STARTING);
+        stop_enrolled(&id);
+        let until = Instant::now() + Duration::from_secs(1);
+        while ft_status() == STOPPING && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(ft_status(), IDLE);
+    }
+
     #[test]
     fn validates_endpoint() {
         for s in ["example.org:443", "127.0.0.1:20", "[::1]:90"] {
@@ -268,6 +323,7 @@ mod tests {
     }
     #[test]
     fn ffi_rejects_bad_key_and_reports_occupied_port() {
+        let _test = DESKTOP_TEST.lock().unwrap();
         let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = occupied.local_addr().unwrap().port();
         let address = CString::new("127.0.0.1:1").unwrap();

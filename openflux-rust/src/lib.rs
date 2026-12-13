@@ -1,4 +1,5 @@
 mod desktop_ffi;
+mod enrollment;
 mod relay;
 mod trusttunnel;
 mod wire;

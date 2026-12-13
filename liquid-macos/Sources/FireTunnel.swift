@@ -292,6 +292,8 @@ struct Dashboard: View {
     @ObservedObject var model: TunnelModel
     @State private var advanced = false
     @State private var copied = false
+    @StateObject private var enrollment = DashboardEnrollment()
+    @State private var showEnrollment = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let sky = Color(red: 0.44, green: 0.91, blue: 1.00)
@@ -316,7 +318,14 @@ struct Dashboard: View {
         }
         .frame(minWidth: 850, minHeight: 575)
         .preferredColorScheme(.dark)
-        .onReceive(timer) { _ in model.poll() }
+        .onAppear { enrollment.restoreIfPresent() }
+        .onReceive(timer) { _ in
+            model.poll()
+            if showEnrollment { enrollment.poll() }
+        }
+        .sheet(isPresented: $showEnrollment) {
+            EnrollmentSheet(model: enrollment, tunnelBusy: model.networkState.busy)
+        }
     }
 
     var banner: some View {
@@ -334,6 +343,12 @@ struct Dashboard: View {
                     .tracking(2.1).foregroundStyle(secondary)
             }
             Spacer()
+            Button { showEnrollment = true } label: {
+                Label("Кабинет", systemImage: "person.crop.circle")
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .modifier(NativeGlass(tint: sky.opacity(0.13), interactive: true))
+            }.buttonStyle(DesignButton())
             HStack(spacing: 7) {
                 Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(sky)
                 Text(model.isTrust ? "TRUSTTUNNEL / HTTP/2" : "OPENFLUX DIRECT").font(small).tracking(0.8)
@@ -559,7 +574,8 @@ struct Dashboard: View {
     private func verifyWindow() {
         guard window.isVisible, window.contentView?.bounds.width ?? 0 >= 850,
               ft_status() == 0,
-              ft_start_trusttunnel(nil, nil, nil, nil, nil, nil, 1081) == -1 else {
+              ft_start_trusttunnel(nil, nil, nil, nil, nil, nil, 1081) == -1,
+              ft_enroll_snapshot(nil, 0) > 0 else {
             fputs("Window or initial Rust engine state was invalid\n", stderr)
             exit(2)
         }

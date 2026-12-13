@@ -1,7 +1,7 @@
 name: TrustTunnel Rust interoperability
 on:
   push:
-    branches: ['native-trusttunnel', 'firetunnel-native-ui']
+    branches: ['native-trusttunnel', 'firetunnel-native-ui', 'desktop-enrollment']
     paths: ['openflux-rust/**', '.github/workflows/native-trusttunnel-test.yml']
   workflow_dispatch:
 permissions:
