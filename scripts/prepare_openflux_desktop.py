@@ -166,3 +166,22 @@ patch_unique(qt / "src/ui/ConfigWizard.cpp", [
     ('''    row("Custom SNI", sni.isEmpty() ? "-" : sni);''', '''    row("Custom SNI", sni.isEmpty() ? "-" : sni);
     row(m_ru ? "TLS-профиль" : "TLS profile", m_tlsProfileCombo->currentText());'''),
 ])
+
+# The upstream monitor takes a callback rather than a TrustTunnelClient pointer.
+# Both desktop entry points stop the monitor before destroying that client.
+patch_unique(qt / "src/vpn/qt_trusttunnel_client.cpp", [
+    ('            m_networkMonitor = std::make_unique<ag::AutoNetworkMonitor>(m_client.get(), "");',
+     '''            m_networkMonitor = std::make_unique<ag::AutoNetworkMonitor>(
+                    [client = m_client.get()](ag::VpnNetworkState state) {
+                        client->notify_network_change(state);
+                    }, "");'''),
+])
+patch_unique(qt / "src/vpn/helper_main.cpp", [
+    ('    auto network_monitor = std::make_unique<ag::AutoNetworkMonitor>(client.get(), "");',
+     '''    auto network_monitor = std::make_unique<ag::AutoNetworkMonitor>(
+            [target = client.get()](ag::VpnNetworkState state) {
+                target->notify_network_change(state);
+            }, "");'''),
+    ('    client->disconnect();\n    network_monitor->stop();',
+     '    network_monitor->stop();\n    client->disconnect();'),
+])
