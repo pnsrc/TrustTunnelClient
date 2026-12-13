@@ -20,16 +20,36 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
+        App.Trace("Initialize window XAML");
         InitializeComponent();
-        SystemBackdrop = new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt };
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(TitleDrag);
-        AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
-        AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
-        AppWindow.TitleBar.ButtonForegroundColor = Colors.White;
-        AppWindow.Resize(new SizeInt32(1110, 743));
-        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
-            presenter.IsResizable = false;
+        App.Trace("Window XAML initialized");
+        // Server editions, remote sessions and reduced-transparency configurations
+        // can decline system materials; the painted shell remains legible.
+        try
+        {
+            SystemBackdrop = new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt };
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            App.Trace($"Mica unavailable: {ex.Message}");
+        }
+        try
+        {
+            ExtendsContentIntoTitleBar = true;
+            SetTitleBar(TitleDrag);
+            AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
+            AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+            AppWindow.TitleBar.ButtonForegroundColor = Colors.White;
+            AppWindow.Resize(new SizeInt32(1110, 743));
+            if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+                presenter.IsResizable = false;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            App.Trace($"Custom title bar unavailable: {ex.Message}");
+            ExtendsContentIntoTitleBar = false;
+        }
+        App.Trace("Create state polling");
 
         _timer = DispatcherQueue.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(150);
@@ -44,7 +64,8 @@ public sealed partial class MainWindow : Window
         if (smoke)
             Shell.Loaded += (_, _) =>
             {
-                bool healthy = !_missingCore && Native.Status() == 0;
+                bool healthy = !_missingCore && TryCore(Native.Status) == 0;
+                App.Trace($"Window loaded; native status check passed: {healthy}");
                 Environment.Exit(healthy ? 0 : 42);
             };
         ReadStatus();

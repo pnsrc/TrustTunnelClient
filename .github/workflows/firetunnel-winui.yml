@@ -38,9 +38,17 @@ jobs:
       - name: Check native UI and Rust ABI
         shell: pwsh
         run: |
+          $env:FIRETUNNEL_CI_TRACE = Join-Path $env:RUNNER_TEMP "firetunnel-trace.txt"
+          $started = Get-Date
           $proc = Start-Process -FilePath (Resolve-Path "portable/FireTunnel.exe") -ArgumentList --smoke-test -PassThru
           if (!$proc.WaitForExit(30000)) { $proc.Kill(); throw "WinUI startup timed out" }
-          if ($proc.ExitCode -ne 0) { throw "WinUI smoke failed: $($proc.ExitCode)" }
+          if (Test-Path $env:FIRETUNNEL_CI_TRACE) { Get-Content $env:FIRETUNNEL_CI_TRACE }
+          if ($proc.ExitCode -ne 0) {
+            Get-WinEvent -FilterHashtable @{LogName="Application"; StartTime=$started} -ErrorAction SilentlyContinue |
+              Where-Object { $_.ProviderName -in "Application Error",".NET Runtime","Windows Error Reporting" } |
+              Select-Object -First 5 | Format-List ProviderName,Id,Message
+            throw "WinUI smoke failed: $($proc.ExitCode)"
+          }
       - name: Capture the actual WinUI window
         shell: pwsh
         run: ./winui-app/capture.ps1 -Executable portable/FireTunnel.exe
