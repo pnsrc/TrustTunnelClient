@@ -8,20 +8,23 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="48" /><RowDefinition Height="*" /><RowDefinition Height="31" />
         </Grid.RowDefinitions>
-        <Grid x:Name="TitleDrag" Background="Transparent">
-            <Border BorderBrush="{StaticResource Divider}" BorderThickness="0,0,0,1">
-                <StackPanel Orientation="Horizontal" Margin="16,0,0,0" Spacing="8" VerticalAlignment="Center">
-                    <Viewbox Width="14" Height="16"><Path Data="M 0 11 L 7 0 L 12 0 L 6 8 L 12 8 L 4 20 L 0 20 L 5 11 Z" Fill="{StaticResource Accent}" /></Viewbox>
-                    <TextBlock Text="FireTunnel" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Ink}" VerticalAlignment="Center" />
-                </StackPanel>
-            </Border>
+        <Grid Grid.Row="0" BorderBrush="{StaticResource Divider}" BorderThickness="0,0,0,1">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="148" /></Grid.ColumnDefinitions>
+            <Grid x:Name="TitleDrag" Grid.Column="0" Background="Transparent">
+                <Border>
+                    <StackPanel Orientation="Horizontal" Margin="16,0,0,0" Spacing="8" VerticalAlignment="Center">
+                        <Viewbox Width="14" Height="16"><Path Data="M 0 11 L 7 0 L 12 0 L 6 8 L 12 8 L 4 20 L 0 20 L 5 11 Z" Fill="{StaticResource Accent}" /></Viewbox>
+                        <TextBlock Text="FireTunnel" TextTrimming="CharacterEllipsis" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Ink}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                <Button Style="{StaticResource ToolbarButton}" Click="OpenConnection" ToolTipService.ToolTip="Соединение" automation:AutomationProperties.Name="Соединение"><FontIcon FontSize="15" Glyph="&#xE774;" /></Button>
+                <Button Style="{StaticResource ToolbarButton}" Click="OpenLogs" ToolTipService.ToolTip="Журнал" automation:AutomationProperties.Name="Журнал"><FontIcon FontSize="15" Glyph="&#xE8A5;" /></Button>
+                <Button Style="{StaticResource ToolbarButton}" Click="OpenStats" ToolTipService.ToolTip="Сессия" automation:AutomationProperties.Name="Сессия"><FontIcon FontSize="15" Glyph="&#xE9D9;" /></Button>
+                <Button Style="{StaticResource ToolbarButton}" Click="OpenSettings" ToolTipService.ToolTip="Настройки" automation:AutomationProperties.Name="Настройки"><FontIcon FontSize="15" Glyph="&#xE713;" /></Button>
+            </StackPanel>
         </Grid>
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="3" Margin="0,0,148,0" HorizontalAlignment="Right" VerticalAlignment="Center">
-            <Button Style="{StaticResource ToolbarButton}" Click="OpenConnection" ToolTipService.ToolTip="Соединение" automation:AutomationProperties.Name="Соединение"><FontIcon FontSize="15" Glyph="&#xE774;" /></Button>
-            <Button Style="{StaticResource ToolbarButton}" Click="OpenLogs" ToolTipService.ToolTip="Журнал" automation:AutomationProperties.Name="Журнал"><FontIcon FontSize="15" Glyph="&#xE8A5;" /></Button>
-            <Button Style="{StaticResource ToolbarButton}" Click="OpenStats" ToolTipService.ToolTip="Сессия" automation:AutomationProperties.Name="Сессия"><FontIcon FontSize="15" Glyph="&#xE9D9;" /></Button>
-            <Button Style="{StaticResource ToolbarButton}" Click="OpenSettings" ToolTipService.ToolTip="Настройки" automation:AutomationProperties.Name="Настройки"><FontIcon FontSize="15" Glyph="&#xE713;" /></Button>
-        </StackPanel>
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions><ColumnDefinition x:Name="ProfileColumn" Width="290" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
             <Border x:Name="ProfilePane" BorderThickness="0,0,1,0" BorderBrush="{StaticResource Divider}" Background="#641A1A1D">
