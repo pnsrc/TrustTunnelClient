@@ -35,6 +35,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item winui-app/README.md,openflux-rust/LICENSE portable
           if (!(Test-Path portable/openflux_rust.dll)) { throw "Rust DLL was not published" }
+          if (!(Test-Path portable/FireTunnel.pri)) {
+            $pri = Get-ChildItem winui-app/bin -Recurse -Filter FireTunnel.pri | Select-Object -First 1
+            if (!$pri) { throw "Unpackaged WinUI resource index (FireTunnel.pri) not generated" }
+            Copy-Item $pri.FullName portable
+          }
+          Get-ChildItem portable -Filter "*.pri" | Select-Object Name,Length
       - name: Check native UI and Rust ABI
         shell: pwsh
         run: |
@@ -63,7 +69,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: FireTunnel-WinUI3-Windows-x64
-          path: |
-            artifacts/*
-            screens/*.png
+          path: artifacts/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FireTunnel-WinUI3-screenshot
+          path: screens/*.png
           if-no-files-found: error
