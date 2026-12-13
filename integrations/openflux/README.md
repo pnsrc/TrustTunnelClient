@@ -105,3 +105,12 @@ python3 integrations/openflux/tests/direct_smoke.py /absolute/path/to/openflux
 Тест не меняет системные маршруты и не использует сторонние аккаунты. Полный
 прогон APK на устройстве, графического приложения для macOS/Windows и
 доступности в сети пользователя остаётся отдельной проверкой.
+
+### TrustTunnel TLS settings
+
+The TrustTunnel profile constructor on Android and the desktop connection
+wizard offer **Custom SNI** and **TLS profile**. An empty profile leaves the
+core default (Chrome); a selected preset is stored in `[endpoint].tls_profile`.
+This changes the TLS handshake, not device identifiers, system browser settings,
+or OpenFlux. Certificate verification is independent of the selected preset.
+OpenFlux direct TCP does not have a TLS SNI field.

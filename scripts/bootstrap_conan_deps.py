@@ -120,11 +120,19 @@ remove_dir_if_exists(nlc_dir)
 try:
     subprocess.run(["git", "clone", nlc_url, nlc_dir], check=True)
 
-    seen = set()
-    for v in nlc_versions:
-        if v in seen:
-            continue
-        seen.add(v)
-        export_conan(nlc_dir, v)
+    # Match the public upstream export_conan.sh: custom dependency recipes
+    # (libevent, BoringSSL, ngtcp2, etc.) are not hosted on Conan Center.
+    # If two pinned NativeLibsCommon versions export the same recipe ref,
+    # use the recipe from the one requested by this project last.
+    for version in reversed(list(dict.fromkeys(nlc_versions))):
+        export_conan(nlc_dir, version)
+        recipes_dir = os.path.join(nlc_dir, "conan", "recipes")
+        for recipe in sorted(os.listdir(recipes_dir)):
+            path = os.path.join(recipes_dir, recipe)
+            if os.path.isfile(os.path.join(path, "conanfile.py")):
+                subprocess.run(
+                    ["conan", "export", path, "--user", "adguard", "--channel", "oss"],
+                    check=True, cwd=nlc_dir,
+                )
 finally:
     remove_dir_if_exists(nlc_dir)
