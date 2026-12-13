@@ -15,6 +15,28 @@ src = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(src/"integrations/openflux/tests"))
 from direct_smoke import HttpFixture, TARGET, DATA, free_port, stop
 
+LARGE = bytes(range(251)) * 1200
+
+class FullHttpFixture(HttpFixture):
+    def do_GET(self):
+        if self.path == "/large":
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(LARGE)))
+            self.end_headers()
+            self.wfile.write(LARGE)
+        else:
+            super().do_GET()
+
+    def do_POST(self):
+        remaining = int(self.headers["Content-Length"])
+        assert remaining == len(LARGE)
+        payload = self.rfile.read(remaining)
+        self.send_response(200)
+        self.end_headers()
+        if payload == LARGE:
+            self.wfile.write(DATA)
+
+
 class EndpointSocks(socketserver.StreamRequestHandler):
     def handle(self):
         head=self.rfile.read(2)
@@ -34,9 +56,17 @@ class EndpointSocks(socketserver.StreamRequestHandler):
         assert requested in (TARGET,"http-fixture.example.org") and port==self.server.http_port,(requested,port)
         self.wfile.write(bytes([5,0,0,1,127,0,0,1,0,0]))
         with socket.create_connection(("127.0.0.1",port),timeout=4) as upstream:
+            remaining = 0
             while line:=self.rfile.readline():
                 upstream.sendall(line)
+                if line.lower().startswith(b"content-length:"):
+                    remaining = int(line.split(b":", 1)[1])
                 if line==b"\r\n":break
+            while remaining:
+                chunk=self.rfile.read(min(remaining, 4096))
+                if not chunk:break
+                upstream.sendall(chunk)
+                remaining-=len(chunk)
             while chunk:=upstream.recv(4096):self.wfile.write(chunk)
 
 
@@ -53,7 +83,7 @@ def main():
     lib.ft_start_trusttunnel.argtypes=[ctypes.c_char_p]*6+[ctypes.c_uint16]
     lib.ft_start_trusttunnel.restype=lib.ft_status.restype=ctypes.c_int32
     lib.ft_stop.restype=None
-    with tempfile.TemporaryDirectory() as td0, ThreadingHTTPServer(("127.0.0.1",0),HttpFixture) as http, socketserver.ThreadingTCPServer(("127.0.0.1",0),EndpointSocks) as socks:
+    with tempfile.TemporaryDirectory() as td0, ThreadingHTTPServer(("127.0.0.1",0),FullHttpFixture) as http, socketserver.ThreadingTCPServer(("127.0.0.1",0),EndpointSocks) as socks:
         td=Path(td0)
         socks.http_port=http.server_port
         for worker in (http,socks): threading.Thread(target=worker.serve_forever,daemon=True).start()
@@ -91,7 +121,11 @@ def main():
                         for t in threads:t.start()
                         for t in threads:t.join()
                         assert data==[DATA]*3, (data,(td/"server.log").read_text()[-8000:])
-                        print("RUST_TRUSTTUNNEL_TCP_OK: actual endpoint, three concurrent HTTP flows")
+                        prefix = args[:-1]
+                        fixture = f"http://{TARGET}:{http.server_port}"
+                        assert sp.check_output(prefix + [fixture + "/large"]) == LARGE
+                        assert sp.check_output(prefix + ["--data-binary", "@-", fixture], input=LARGE) == DATA
+                        print("RUST_TRUSTTUNNEL_TCP_OK: multiplex, remote names and flow control verified")
                     elif expected==-6: print("RUST_TRUSTTUNNEL_BAD_PASSWORD_REJECTED")
                     else: print("RUST_TRUSTTUNNEL_CERT_REJECTED")
                     lib.ft_stop();assert wait(lib)==0

@@ -166,7 +166,7 @@ public sealed partial class MainWindow : Window
         {
             string pem;
             try { pem = ReadPem(CertPath.Text); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
             {
                 Render(-7);
                 StateHint.Text = "Не удалось прочитать публичный PEM-сертификат (до 64 КБ).";
