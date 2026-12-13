@@ -1,0 +1,49 @@
+name: FireTunnel Rust Windows x64
+on:
+  push:
+    branches: ['desktop-rust']
+    paths: ['desktop-rust/**', '.github/workflows/firetunnel-rust.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build and unit test
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 fmt --manifest-path desktop-rust/Cargo.toml --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 test --locked --manifest-path desktop-rust/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 build --locked --release --manifest-path desktop-rust/Cargo.toml --bins --examples
+      - name: Package verified engines and smoke test
+        shell: pwsh
+        run: |
+          python desktop-rust/package_windows.py desktop-rust/target/release/firetunnel-rust.exe dist-rust
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Start-Process ./dist-rust/FireTunnel-Rust/FireTunnel-Rust.exe -ArgumentList --smoke-test -PassThru
+          if (!$app.WaitForExit(30000)) { $app.Kill(); throw "Win32 smoke timed out" }
+          if ($app.ExitCode -ne 0) { throw "Win32 smoke failed: $($app.ExitCode)" }
+          python desktop-rust/smoke.py desktop-rust/target/release/examples/tunnel_probe.exe dist-rust/FireTunnel-Rust/engines
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FireTunnel-Rust-Windows-x64
+          if-no-files-found: error
+          path: |
+            dist-rust/*.zip
+            dist-rust/*.tar.gz
+            dist-rust/SHA256SUMS.txt
