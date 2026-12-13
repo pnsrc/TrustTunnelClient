@@ -64,10 +64,13 @@ public sealed partial class MainWindow : Window
         if (smoke)
             Shell.Loaded += (_, _) =>
             {
-                bool healthy = !_missingCore && TryCore(Native.Status) == 0;
+                bool healthy = !_missingCore && TryCore(Native.Status) == 0
+                    && TryCore(() => Native.StartTrust("", "", "", "", "", "", LocalPort)) == -1;
                 App.Trace($"Window loaded; native status check passed: {healthy}");
                 Environment.Exit(healthy ? 0 : 42);
             };
+        if (Environment.GetCommandLineArgs().Contains("--trusttunnel")) ProtocolChoice.SelectedIndex = 1;
+        ApplyProtocol();
         ReadStatus();
         _timer.Start();
     }
@@ -89,6 +92,48 @@ public sealed partial class MainWindow : Window
         Render(state);
     }
 
+    private bool IsTrust => ProtocolChoice.SelectedIndex == 1;
+    private void ChangeProtocol(object sender, SelectionChangedEventArgs args)
+    {
+        if (TrustOptions is null || ProtocolBadge is null || ProxyHint is null) return;
+        Secret.Password = string.Empty;
+        _validationHint = false;
+        _previous = int.MinValue;
+        ApplyProtocol();
+        if (_timer is not null) ReadStatus();
+    }
+
+    private void ApplyProtocol()
+    {
+        bool tt = IsTrust;
+        TrustUser.Visibility = TrustOptions.Visibility = tt ? Visibility.Visible : Visibility.Collapsed;
+        Context.Visibility = tt ? Visibility.Collapsed : Visibility.Visible;
+        ProtocolBadge.Text = tt ? "TRUSTTUNNEL  /  HTTP/2" : "OPENFLUX  /  DIRECT";
+        ProtocolHint.Text = tt ? "Введи адрес и учётные данные TrustTunnel." : "Введи адрес и общий ключ своего сервера OpenFlux.";
+        Secret.Header = tt ? "Пароль" : "Общий ключ";
+        Secret.PlaceholderText = tt ? "Пароль сервера" : "64 шестнадцатеричных символа";
+        ProxyHint.Text = tt ? "TCP · DNS через сервер · не системный VPN." : "TCP / IPv4 · Системный VPN не включается.";
+    }
+
+    private static string EndpointHost(string endpoint)
+    {
+        int split = endpoint.LastIndexOf(':');
+        return split > 0 ? endpoint[..split].Trim('[', ']') : "";
+    }
+
+    private static string ReadPem(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "";
+        using var input = File.OpenRead(path.Trim().Trim('"'));
+        if (input.Length is <= 0 or > 65536) throw new InvalidDataException();
+        var data = new byte[65537];
+        int length = input.ReadAtLeast(data, data.Length, false);
+        if (length is <= 0 or > 65536) throw new InvalidDataException();
+        string pem = new System.Text.UTF8Encoding(false, true).GetString(data, 0, length).TrimStart('﻿');
+        if (!pem.Contains("-----BEGIN CERTIFICATE-----") || pem.Contains("PRIVATE KEY") || pem.Contains('\0')) throw new InvalidDataException();
+        return pem;
+    }
+
     private void ToggleConnection(object sender, RoutedEventArgs args)
     {
         _validationHint = false;
@@ -100,19 +145,38 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (state is 3 or -9) return;
+        bool tt = IsTrust;
         string endpoint = Endpoint.Text.Trim();
-        string key = Secret.Password.Trim();
-        if (endpoint.Length == 0 || !endpoint.Contains(':') || key.Length != 64 || !key.All(Uri.IsHexDigit))
+        string key = tt ? Secret.Password : Secret.Password.Trim();
+        string user = TrustUser.Text.Trim();
+        bool validKey = tt ? key.Length > 0 && user.Length > 0 : key.Length == 64 && key.All(Uri.IsHexDigit);
+        if (endpoint.Length == 0 || !endpoint.Contains(':') || !validKey)
         {
             _validationHint = true;
             _previous = int.MinValue;
             StateTitle.Text = "Проверь данные";
             StateBadge.Text = "НЕ ГОТОВО";
-            StateHint.Text = "Адрес должен включать порт, а ключ — ровно 64 символа 0–9 или A–F.";
+            StateHint.Text = tt ? "Нужны адрес с портом, имя пользователя и пароль."
+                : "Адрес должен включать порт, а ключ — ровно 64 символа 0–9 или A–F.";
             StateDot.Fill = new SolidColorBrush(Color.FromArgb(255, 255, 188, 130));
             return;
         }
-        int result = TryCore(() => Native.Start(endpoint, key, Context.Text.Trim(), LocalPort));
+        int result;
+        if (tt)
+        {
+            string pem;
+            try { pem = ReadPem(CertPath.Text); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                Render(-7);
+                StateHint.Text = "Не удалось прочитать публичный PEM-сертификат (до 64 КБ).";
+                _validationHint = true;
+                return;
+            }
+            string name = string.IsNullOrWhiteSpace(CertName.Text) ? EndpointHost(endpoint) : CertName.Text.Trim();
+            result = TryCore(() => Native.StartTrust(endpoint, name, SniName.Text.Trim(), user, key, pem, LocalPort));
+        }
+        else result = TryCore(() => Native.Start(endpoint, key, Context.Text.Trim(), LocalPort));
         if (result == 0)
         {
             Secret.Password = string.Empty;
@@ -134,12 +198,14 @@ public sealed partial class MainWindow : Window
         _previous = state;
         var (label, title, detail) = state switch
         {
-            1 => ("ЗАПУСК", "Подключаемся", "Ждём подтверждения ключа от сервера."),
-            2 => ("ПОДКЛЮЧЕНО", "Туннель активен", "Ключ подтверждён. Приложения могут использовать SOCKS5."),
+            1 => ("ЗАПУСК", "Подключаемся", IsTrust ? "Проверяем сертификат и учётные данные." : "Ждём подтверждения ключа от сервера."),
+            2 => ("ПОДКЛЮЧЕНО", "Туннель активен", "Сервер подтвердил подключение. Можно использовать SOCKS5."),
             3 => ("ОСТАНОВКА", "Отключаемся", "Закрываем туннель и локальный порт."),
             -1 => ("НЕ ГОТОВО", "Проверь данные", "Адрес, ключ или контекст не приняты."),
             -2 => ("ОШИБКА", "Порт уже занят", "Освободи 127.0.0.1:1081 и повтори подключение."),
-            -3 => ("ОШИБКА", "Ключ не подтверждён", "Проверь адрес, общий ключ и контекст сервера."),
+            -3 => ("ОШИБКА", "Сервер не ответил вовремя", IsTrust ? "Проверь адрес и наличие HTTP/2 на сервере." : "Проверь адрес, общий ключ и контекст сервера."),
+            -6 => ("ОШИБКА", "Нет доступа", "TrustTunnel отклонил логин или пароль."),
+            -7 => ("ОШИБКА", "Сбой TLS", "Проверь домен сертификата, свой SNI и доверенный CA."),
             -4 => ("ОШИБКА", "Нет соединения", "Проверь доступность сервера и повтори подключение."),
             -9 => ("ОШИБКА", "Ядро не найдено", "Распакуй архив целиком: рядом с FireTunnel.exe должна быть библиотека Rust."),
             _ => ("ОЖИДАНИЕ", "Не подключено", "Укажи параметры, чтобы открыть зашифрованный канал.")
@@ -155,7 +221,7 @@ public sealed partial class MainWindow : Window
             _ => Color.FromArgb(255, 176, 188, 201)
         });
         bool editable = state <= 0;
-        Endpoint.IsEnabled = Secret.IsEnabled = Context.IsEnabled = editable;
+        Endpoint.IsEnabled = Secret.IsEnabled = Advanced.IsEnabled = ProtocolChoice.IsEnabled = TrustUser.IsEnabled = editable;
         ConnectButton.IsEnabled = state is not (3 or -9);
         ButtonText.Text = state switch { 1 => "Отменить", 2 => "Отключиться", 3 => "Отключаемся…", _ => "Подключиться" };
         ButtonGlyph.Glyph = state is 1 or 2 or 3 ? "\uE71A" : "\uE768";
@@ -186,6 +252,13 @@ public sealed partial class MainWindow : Window
         internal static extern int Start([MarshalAs(UnmanagedType.LPUTF8Str)] string endpoint,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string key,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string context, ushort port);
+
+        [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
+        [DllImport("openflux_rust.dll", EntryPoint = "ft_start_trusttunnel", CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int StartTrust([MarshalAs(UnmanagedType.LPUTF8Str)] string endpoint,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string hostname, [MarshalAs(UnmanagedType.LPUTF8Str)] string sni,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string username, [MarshalAs(UnmanagedType.LPUTF8Str)] string password,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string pem, ushort port);
 
         [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
         [DllImport("openflux_rust.dll", EntryPoint = "ft_stop", CallingConvention = CallingConvention.Cdecl)]

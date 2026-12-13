@@ -1,0 +1,36 @@
+name: TrustTunnel Rust interoperability
+on:
+  push:
+    branches: ['native-trusttunnel', 'firetunnel-native-ui']
+    paths: ['openflux-rust/**', '.github/workflows/native-trusttunnel-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  interoperability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and unit test Rust
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt
+          cargo +1.95.0 fmt --manifest-path openflux-rust/Cargo.toml --check
+          cargo +1.95.0 test --locked --manifest-path openflux-rust/Cargo.toml
+          cargo +1.95.0 build --locked --release --lib --manifest-path openflux-rust/Cargo.toml
+      - name: Verify against an official local TrustTunnel endpoint
+        run: |
+          mkdir -p fixtures
+          cd fixtures
+          curl -fLSs --retry 3 'https://github.com/TrustTunnel/TrustTunnel/releases/download/v1.3.1/trusttunnel-v1.3.1-linux-x86_64.tar.gz' -o endpoint.tar.gz
+          echo '29fd330eafab37eb8ab668dcbd57aa8f99b46e26b268e5dc9b416a483fadca97  endpoint.tar.gz' | sha256sum -c
+          tar -xf endpoint.tar.gz --wildcards '*/trusttunnel_endpoint'
+          cd ..
+          python3 openflux-rust/smoke_trusttunnel.py openflux-rust/target/release/libopenflux_rust.so fixtures/*/trusttunnel_endpoint
+      - name: Recheck OpenFlux compatibility
+        run: |
+          curl -fLSs --retry 3 'https://github.com/OpenFluxTeam/OpenFlux/releases/download/v0.18.0/openflux-linux-amd64' -o fixtures/openflux
+          echo 'bc908ede7b3384cca600c1146528963943a462b6d344171ca08f2e1f85efbb38  fixtures/openflux' | sha256sum -c
+          chmod +x fixtures/openflux
+          python3 openflux-rust/smoke_ffi.py openflux-rust/target/release/libopenflux_rust.so fixtures/openflux

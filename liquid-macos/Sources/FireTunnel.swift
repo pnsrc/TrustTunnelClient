@@ -11,9 +11,11 @@ enum LinkState: Equatable {
         case 1: self = .connecting
         case 2: self = .online
         case 3: self = .stopping
-        case -1: self = .failed("Проверь адрес:порт и общий ключ из 64 hex-символов.")
+        case -1: self = .failed("Проверь адрес, порт и данные выбранного профиля.")
         case -2: self = .failed("Порт 1081 занят другим приложением.")
-        case -3: self = .failed("Сервер не подтвердил ключ. Проверь ключ и контекст.")
+        case -3: self = .failed("Сервер не ответил вовремя. Проверь настройки профиля.")
+        case -6: self = .failed("TrustTunnel отклонил логин или пароль.")
+        case -7: self = .failed("Не удалось проверить TLS. Проверь домен, SNI и доверенный PEM.")
         default: self = .failed("Туннель не отвечает. Проверь адрес и попробуй снова.")
         }
     }
@@ -23,7 +25,7 @@ enum LinkState: Equatable {
     var title: String {
         switch self {
         case .idle: "Готов к подключению"
-        case .connecting: "Проверяем ключ"
+        case .connecting: "Проверяем подключение"
         case .online: "Соединение установлено"
         case .stopping: "Отключаемся"
         case .failed: "Не удалось подключиться"
@@ -32,7 +34,7 @@ enum LinkState: Equatable {
     var detail: String {
         switch self {
         case .idle: "Настрой сервер, затем открой туннель."
-        case .connecting: "Ожидаем подтверждение от сервера OpenFlux."
+        case .connecting: "Ожидаем подтверждение от сервера."
         case .online: "Прокси слушает 127.0.0.1:1081."
         case .stopping: "Закрываем сеанс и локальный порт."
         case .failed(let reason): reason
@@ -69,6 +71,11 @@ enum LinkState: Equatable {
     @Published var endpoint = ""
     @Published var key = ""
     @Published var context = ""
+    @Published var isTrust = false
+    @Published var username = ""
+    @Published var hostname = ""
+    @Published var sni = ""
+    @Published var pemPath = ""
     @Published private(set) var link: LinkState = .idle
     @Published private(set) var networkState: LinkState = .idle
     private var localError = false
@@ -97,16 +104,48 @@ enum LinkState: Equatable {
         let keyValid = key.utf8.count == 64 && key.utf8.allSatisfy {
             (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
         }
-        guard !host.isEmpty, host.contains(":"), keyValid,
-              !host.utf8.contains(0), !ctx.utf8.contains(0) else {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fields = [host, ctx, user, key, hostname, sni, pemPath]
+        guard !host.isEmpty, host.contains(":"),
+              (isTrust ? (!user.isEmpty && !key.isEmpty) : keyValid),
+              fields.allSatisfy({ !$0.utf8.contains(0) }) else {
             localError = true
             link = LinkState(-1)
             return
         }
 
-        let result = host.withCString { exit in
-            key.withCString { secret in
-                ctx.withCString { ctx in ft_start(exit, secret, ctx, 1081) }
+        let result: Int32
+        if isTrust {
+            let inferred = host.lastIndex(of: ":").map {
+                String(host[..<$0]).trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            } ?? ""
+            let certName = hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = certName.isEmpty ? inferred : certName
+            let serverName = sni.trimmingCharacters(in: .whitespacesAndNewlines)
+            let ca: String
+            do { ca = try readPublicPem(pemPath) } catch {
+                localError = true
+                link = .failed("Не удалось прочитать публичный PEM-сертификат (до 64 КБ).")
+                return
+            }
+            result = host.withCString { exit in
+                name.withCString { cert in
+                    serverName.withCString { customSNI in
+                        user.withCString { login in
+                            key.withCString { password in
+                                ca.withCString { pem in
+                                    ft_start_trusttunnel(exit, cert, customSNI, login, password, pem, 1081)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            result = host.withCString { exit in
+                key.withCString { secret in
+                    ctx.withCString { ctx in ft_start(exit, secret, ctx, 1081) }
+                }
             }
         }
         localError = result != 0
@@ -118,6 +157,21 @@ enum LinkState: Equatable {
         } else {
             link = LinkState(result)
         }
+    }
+
+    private func readPublicPem(_ path: String) throws -> String {
+        let path = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        if path.isEmpty { return "" }
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: 65537) ?? Data()
+        guard data.count <= 65536, let pem = String(data: data, encoding: .utf8),
+              pem.contains("-----BEGIN CERTIFICATE-----"),
+              !pem.contains("PRIVATE KEY"), !pem.utf8.contains(0) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return pem
     }
 
     func dismissErrorOnEdit() {
@@ -252,7 +306,8 @@ struct Dashboard: View {
                 banner
                 HStack(alignment: .center, spacing: 46) {
                     hero.frame(maxWidth: .infinity)
-                    configuration.frame(width: 346)
+                    ScrollView(showsIndicators: false) { configuration.padding(.vertical, 12) }
+                        .frame(width: 346, height: model.isTrust ? 418 : 372)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 45)
@@ -281,7 +336,7 @@ struct Dashboard: View {
             Spacer()
             HStack(spacing: 7) {
                 Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(sky)
-                Text("OPENFLUX DIRECT").font(small).tracking(0.8)
+                Text(model.isTrust ? "TRUSTTUNNEL / HTTP/2" : "OPENFLUX DIRECT").font(small).tracking(0.8)
             }.foregroundStyle(.white.opacity(0.9)).padding(.horizontal, 14).padding(.vertical, 9)
                 .modifier(NativeGlass(tint: sky.opacity(0.14)))
         }.padding(.horizontal, 33).padding(.top, 34).padding(.bottom, 11)
@@ -347,29 +402,57 @@ struct Dashboard: View {
                 Text("Подключение").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
                 Spacer()
             }.accessibilityAddTraits(.isHeader)
-            Text("Возьми адрес и ключ из настроек своего сервера OpenFlux.")
+            Text(model.isTrust ? "Укажи адрес и учётные данные TrustTunnel." : "Возьми адрес и ключ из настроек своего сервера OpenFlux.")
                 .font(.system(size: 12)).foregroundStyle(secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            Picker("Протокол", selection: $model.isTrust) {
+                Text("OpenFlux Direct").tag(false)
+                Text("TrustTunnel").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: model.isTrust) { _,_ in
+                model.key = ""
+                model.dismissErrorOnEdit()
+            }
             input("СЕРВЕР", icon: "server.rack") {
                 TextField("example.org:443", text: $model.endpoint)
                     .textFieldStyle(.plain)
                     .accessibilityLabel("Адрес сервера")
                     .onChange(of: model.endpoint) { _,_ in model.dismissErrorOnEdit() }
             }
-            input("КЛЮЧ", icon: "key.horizontal") {
-                SecureField("64 hex-символа", text: $model.key)
+            if model.isTrust {
+                input("ИМЯ ПОЛЬЗОВАТЕЛЯ", icon: "person") {
+                    TextField("Логин", text: $model.username)
+                        .textFieldStyle(.plain)
+                        .onChange(of: model.username) { _,_ in model.dismissErrorOnEdit() }
+                }
+            }
+            input(model.isTrust ? "ПАРОЛЬ" : "КЛЮЧ", icon: "key.horizontal") {
+                SecureField(model.isTrust ? "Пароль сервера" : "64 hex-символа", text: $model.key)
                     .textFieldStyle(.plain)
-                    .accessibilityLabel("Общий ключ")
+                    .accessibilityLabel(model.isTrust ? "Пароль сервера" : "Общий ключ")
                     .onChange(of: model.key) { _,_ in model.dismissErrorOnEdit() }
             }
             Divider().overlay(.white.opacity(0.08))
             DisclosureGroup(isExpanded: $advanced) {
-                input("КОНТЕКСТ СЕССИИ", icon: "tag") {
-                    TextField("Необязательно", text: $model.context)
-                        .textFieldStyle(.plain).accessibilityLabel("Контекст сессии")
-                }
-                .padding(.top, 12)
+                VStack(spacing: 10) {
+                    if model.isTrust {
+                        input("ДОМЕН СЕРТИФИКАТА", icon: "checkmark.shield") {
+                            TextField("По умолчанию как в адресе", text: $model.hostname).textFieldStyle(.plain)
+                        }
+                        input("СВОЙ SNI", icon: "tag") {
+                            TextField("По умолчанию как в сертификате", text: $model.sni).textFieldStyle(.plain)
+                        }
+                        input("ПУБЛИЧНЫЙ PEM", icon: "doc.badge.gearshape") {
+                            TextField("Путь к файлу (необязательно)", text: $model.pemPath).textFieldStyle(.plain)
+                        }
+                    } else {
+                        input("КОНТЕКСТ СЕССИИ", icon: "tag") {
+                            TextField("Необязательно", text: $model.context).textFieldStyle(.plain)
+                        }
+                    }
+                }.padding(.top, 12)
             } label: {
                 Label("Дополнительно", systemImage: "ellipsis.circle")
                     .font(.system(size: 12, weight: .medium))
@@ -408,7 +491,7 @@ struct Dashboard: View {
         HStack(spacing: 13) {
             HStack(spacing: 7) {
                 Image(systemName: "arrow.triangle.branch").foregroundStyle(sky.opacity(0.83))
-                Text("TCP/IPv4").font(small).foregroundStyle(.white.opacity(0.85))
+                Text(model.isTrust ? "TCP · DNS через сервер" : "TCP/IPv4").font(small).foregroundStyle(.white.opacity(0.85))
             }
             Rectangle().fill(.white.opacity(0.17)).frame(width: 1, height: 13)
             Text("Не системный VPN").font(.system(size: 11)).foregroundStyle(secondary)
@@ -440,6 +523,7 @@ struct Dashboard: View {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = CommandLine.arguments
+        if args.contains("--trusttunnel") { model.isTrust = true }
         let view = NSHostingView(rootView: Dashboard(model: model))
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 930, height: 607),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -474,7 +558,8 @@ struct Dashboard: View {
 
     private func verifyWindow() {
         guard window.isVisible, window.contentView?.bounds.width ?? 0 >= 850,
-              ft_status() == 0 else {
+              ft_status() == 0,
+              ft_start_trusttunnel(nil, nil, nil, nil, nil, nil, 1081) == -1 else {
             fputs("Window or initial Rust engine state was invalid\n", stderr)
             exit(2)
         }

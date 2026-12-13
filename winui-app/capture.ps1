@@ -16,7 +16,7 @@ public static class CaptureWindow {
 }
 '@
 [void][CaptureWindow]::SetProcessDpiAwarenessContext([IntPtr](-4))
-$p = Start-Process -FilePath (Resolve-Path $Executable) -PassThru
+$p = Start-Process -FilePath (Resolve-Path $Executable) -ArgumentList --trusttunnel -PassThru
 try {
     for ($i=0; $i -lt 100; $i++) {
         $p.Refresh()

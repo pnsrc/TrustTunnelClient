@@ -10,6 +10,15 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
 aes-gcm = "0.10"
+base64 = "0.22"
+bytes = "1"
+h2 = "0.4"
+http = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+rustls-pemfile = "2"
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "io-util", "macros"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 getrandom = "0.4"
 hmac = "0.12"
 ruzstd = "0.8"

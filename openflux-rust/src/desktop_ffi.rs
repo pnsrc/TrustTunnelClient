@@ -1,5 +1,8 @@
 //! Small ABI used by the native desktop frontends. No panic crosses the boundary.
-use crate::{DEFAULT_CONTEXT, Tunnel};
+use crate::{
+    DEFAULT_CONTEXT, Tunnel,
+    trusttunnel::{self, Failure, TrustConfig, valid_endpoint},
+};
 use std::ffi::{CStr, c_char};
 use std::io;
 use std::panic::catch_unwind;
@@ -18,6 +21,8 @@ const BUSY: i32 = -2;
 const TIMEOUT: i32 = -3;
 const FAILED: i32 = -4;
 const ALREADY_RUNNING: i32 = -5;
+const REJECTED: i32 = -6;
+const TLS: i32 = -7;
 
 struct Desktop {
     state: i32,
@@ -82,6 +87,26 @@ unsafe fn start(
     {
         return INVALID;
     }
+    let address = address.to_owned();
+    let context = if context.is_empty() {
+        DEFAULT_CONTEXT
+    } else {
+        context
+    }
+    .to_owned();
+    let secret = Zeroizing::new(secret.to_vec());
+    begin(move |stop| worker(&address, secret, &context, port, stop).map_err(map_io))
+}
+
+fn map_io(e: io::Error) -> i32 {
+    match e.kind() {
+        io::ErrorKind::AddrInUse => BUSY,
+        io::ErrorKind::TimedOut => TIMEOUT,
+        _ => FAILED,
+    }
+}
+
+fn begin(action: impl FnOnce(&AtomicBool) -> Result<(), i32> + Send + 'static) -> i32 {
     let Ok(mut desktop) = DESKTOP.lock() else {
         return FAILED;
     };
@@ -91,26 +116,17 @@ unsafe fn start(
     let stop = Arc::new(AtomicBool::new(false));
     desktop.worker = Some(stop.clone());
     desktop.state = STARTING;
-    let address = address.to_owned();
-    let context = if context.is_empty() {
-        DEFAULT_CONTEXT
-    } else {
-        context
-    }
-    .to_owned();
-    let secret = Zeroizing::new(secret.to_vec());
     let thread = std::thread::Builder::new()
-        .name("firetunnel-openflux".into())
+        .name("firetunnel-native".into())
         .spawn(move || {
-            let result = catch_unwind(|| worker(&address, secret, &context, port, &stop));
+            let result = catch_unwind(std::panic::AssertUnwindSafe(|| action(&stop)));
             update(|desk| {
                 desk.state = if stop.load(Relaxed) {
                     IDLE
                 } else {
                     match result {
                         Ok(Ok(())) => IDLE,
-                        Ok(Err(e)) if e.kind() == io::ErrorKind::AddrInUse => BUSY,
-                        Ok(Err(e)) if e.kind() == io::ErrorKind::TimedOut => TIMEOUT,
+                        Ok(Err(code)) => code,
                         _ => FAILED,
                     }
                 };
@@ -125,26 +141,83 @@ unsafe fn start(
     0
 }
 
-fn valid_endpoint(s: &str) -> bool {
-    if s.parse::<std::net::SocketAddr>()
-        .is_ok_and(|a| a.port() != 0)
-    {
-        return true;
+unsafe fn start_trust(ptrs: [*const c_char; 6], port: u16) -> i32 {
+    if ptrs.iter().any(|p| p.is_null()) || port == 0 {
+        return INVALID;
     }
-    s.rsplit_once(':').is_some_and(|(host, port)| {
-        !host.is_empty()
-            && host.len() <= 253
-            && host.split('.').all(|label| {
-                !label.is_empty()
-                    && label.len() <= 63
-                    && label.as_bytes()[0].is_ascii_alphanumeric()
-                    && label.as_bytes()[label.len() - 1].is_ascii_alphanumeric()
-                    && label
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            })
-            && matches!(port.parse::<u16>(), Ok(1..=65535))
+    let strings = ptrs.map(|ptr| unsafe { CStr::from_ptr(ptr) }.to_str());
+    let [
+        Ok(endpoint),
+        Ok(hostname),
+        Ok(sni),
+        Ok(username),
+        Ok(password),
+        Ok(pem),
+    ] = strings
+    else {
+        return INVALID;
+    };
+    let (endpoint, hostname, sni) = (endpoint.trim(), hostname.trim(), sni.trim());
+    if !valid_endpoint(endpoint)
+        || hostname.is_empty()
+        || hostname.len() > 253
+        || sni.len() > 253
+        || username.is_empty()
+        || password.is_empty()
+        || username.len() > 1024
+        || password.len() > 1024
+        || username.contains(':')
+        || username
+            .chars()
+            .chain(password.chars())
+            .any(char::is_control)
+        || pem.len() > 65536
+        || pem.contains("PRIVATE KEY")
+    {
+        return INVALID;
+    }
+    let conf = TrustConfig {
+        endpoint: endpoint.into(),
+        hostname: hostname.into(),
+        sni: sni.into(),
+        username: username.into(),
+        password: Zeroizing::new(password.into()),
+        pem: pem.into(),
+    };
+    begin(move |stop| {
+        trusttunnel::serve(conf, port, stop, || {
+            update(|desk| {
+                if !stop.load(Relaxed) {
+                    desk.state = READY;
+                }
+            });
+        })
+        .map_err(|e| match e {
+            Failure::Io(e) => map_io(e),
+            Failure::Auth => REJECTED,
+            Failure::Cert => TLS,
+            Failure::Timeout => TIMEOUT,
+            Failure::Configuration => INVALID,
+            _ => FAILED,
+        })
     })
+}
+
+/// # Safety
+/// All non-null pointers must be readable, NUL-terminated UTF-8 strings for this call.
+/// `sni` and `pem` should be empty strings when unspecified.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ft_start_trusttunnel(
+    address: *const c_char,
+    hostname: *const c_char,
+    sni: *const c_char,
+    username: *const c_char,
+    password: *const c_char,
+    pem: *const c_char,
+    port: u16,
+) -> i32 {
+    catch_unwind(|| unsafe { start_trust([address, hostname, sni, username, password, pem], port) })
+        .unwrap_or(FAILED)
 }
 
 /// # Safety

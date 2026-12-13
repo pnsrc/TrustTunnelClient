@@ -1,25 +1,30 @@
-# FireTunnel Desktop
+# FireTunnel Desktop 0.3.0
 
-Native front ends for the same in-process Rust OpenFlux Direct tunnel.
+Native Windows WinUI 3 and macOS SwiftUI interfaces share one in-process Rust
+core. This is a separate development build, with no Go, Qt or external tunnel
+client required. The Figma project is not part of this software update.
 
-| Platform | Interface | Rust linkage |
+| Profile | Implementation | Incoming traffic |
 |---|---|---|
-| Windows x64 | WinUI 3 and the Windows App SDK | `openflux_rust.dll` loaded inside the app |
-| macOS | SwiftUI and Liquid Glass on macOS 26 | Rust compiled into the app |
+| OpenFlux Direct | Authenticated OpenFlux v0.18 negotiation over direct TCP | SOCKS5 TCP to IPv4 addresses |
+| TrustTunnel · HTTP/2 | TLS, HTTP/2 CONNECT and TrustTunnel health checks | SOCKS5 TCP to domains, IPv4 and IPv6; target names are sent to the endpoint |
 
-No Electron, Qt or external Go engine. The client can use an existing OpenFlux
-Direct TCP exit. The two apps use the same Rust logic and do not install a
-network driver or change your operating system's proxy settings.
+For **TrustTunnel**, enter the server address including its port, username and
+password. The advanced panel has the certificate's hostname (defaults to the
+host portion of the server address), optional custom SNI, and an optional path
+to a public PEM certificate or CA. Use the certificate hostname explicitly when
+the server address is an IP but the certificate identifies a domain. A custom
+SNI does not change the certificate name checked by the client. The certificate
+chain and name checks cannot be disabled. Passwords and keys are not saved by
+these interfaces.
 
-## Connecting
+Both modes listen at `127.0.0.1:1081` while connected. Configure each app that
+needs the proxy. Use the SOCKS5 remote DNS option for TrustTunnel if the app
+has one. System VPN/TUN, OpenVPN/TAP integration, TrustTunnel UDP/QUIC/HTTP3,
+ICMP, browser-like TLS fingerprints, and document-based OpenFlux carriers
+are not implemented here.
 
-Use the exit address and port, the shared hex key, and the optional context
-from the exit's configuration. After it connects, use SOCKS5
-`127.0.0.1:1081` in the program that needs it. In this version SOCKS5 accepts
-IPv4 TCP destinations only. System VPN, remote DNS, UDP, document-based
-carriers and TrustTunnel are not included.
-
-The front ends call the Rust [C ABI](../openflux-rust/include/firetunnel.h).
-Rust controls the session state. The UI does not report “Connected” until
-OpenFlux authenticates the peer. Neither frontend needs a separate tunnel
-executable. The existing Win32 demo remains separate.
+Windows uses the [same Rust C ABI](../openflux-rust/include/firetunnel.h) via
+a DLL; on macOS the core is statically linked. The Mac build has a development
+signature, not Apple notarization. This does not replace the Qt client or
+Android app.

@@ -50,7 +50,7 @@
                     </StackPanel>
                     <Border CornerRadius="20" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,7,0,0"
                             Padding="11,6" Background="#226CECD8" BorderBrush="#3B6CECD8" BorderThickness="1">
-                        <TextBlock Text="OPENFLUX  /  DIRECT" Foreground="{StaticResource Accent}" FontSize="10" FontWeight="SemiBold" CharacterSpacing="85" />
+                        <TextBlock x:Name="ProtocolBadge" Text="OPENFLUX  /  DIRECT" Foreground="{StaticResource Accent}" FontSize="10" FontWeight="SemiBold" CharacterSpacing="85" />
                     </Border>
                 </Grid>
                 <Border Grid.Row="1" Padding="24,22" CornerRadius="22" Background="#BA101E30" BorderThickness="1" BorderBrush="#36446175">
@@ -58,17 +58,29 @@
                         <StackPanel Spacing="4">
                             <TextBlock Text="01  /  ПРОФИЛЬ" Style="{StaticResource SectionLabel}" />
                             <TextBlock Text="Параметры подключения" Foreground="{StaticResource Ink}" FontSize="23" FontWeight="SemiBold" />
-                            <TextBlock Text="Введи адрес и общий ключ своего сервера OpenFlux." Style="{StaticResource Meta}" />
+                            <TextBlock x:Name="ProtocolHint" Text="Введи адрес и общий ключ своего сервера OpenFlux." Style="{StaticResource Meta}" />
                         </StackPanel>
-                        <TextBox x:Name="Endpoint" Header="Сервер OpenFlux" PlaceholderText="example.net:8445"
-                                 FontFamily="Cascadia Mono" FontSize="14" MaxLength="512"
+                        <ComboBox x:Name="ProtocolChoice" Header="Протокол" SelectedIndex="0"
+                                  HorizontalAlignment="Stretch" SelectionChanged="ChangeProtocol">
+                            <ComboBoxItem Content="OpenFlux Direct" />
+                            <ComboBoxItem Content="TrustTunnel · HTTP/2" />
+                        </ComboBox>
+                        <TextBox x:Name="Endpoint" Header="Адрес сервера" PlaceholderText="example.net:443"
+                                 FontFamily="Cascadia Mono" FontSize="14" MaxLength="300"
                                  automation:AutomationProperties.AutomationId="Endpoint" />
+                        <TextBox x:Name="TrustUser" Header="Имя пользователя" MaxLength="256" Visibility="Collapsed" />
                         <PasswordBox x:Name="Secret" Header="Общий ключ" PlaceholderText="64 шестнадцатеричных символа"
-                                     PasswordRevealMode="Hidden" MaxLength="64"
+                                     PasswordRevealMode="Hidden" MaxLength="1024"
                                      automation:AutomationProperties.AutomationId="Secret" />
                         <controls:Expander x:Name="Advanced" Header="Дополнительные параметры" HorizontalAlignment="Stretch">
-                            <TextBox x:Name="Context" Header="Контекст сервера (необязательно)" PlaceholderText="По умолчанию"
-                                     MaxLength="2048" />
+                            <StackPanel Spacing="8">
+                                <TextBox x:Name="Context" Header="Контекст OpenFlux" PlaceholderText="По умолчанию" MaxLength="2048" />
+                                <StackPanel x:Name="TrustOptions" Spacing="8" Visibility="Collapsed">
+                                    <TextBox x:Name="CertName" Header="Домен сертификата" PlaceholderText="По умолчанию как в адресе" MaxLength="253" />
+                                    <TextBox x:Name="SniName" Header="Свой SNI" PlaceholderText="По умолчанию как в сертификате" MaxLength="253" />
+                                    <TextBox x:Name="CertPath" Header="Путь к доверенному сертификату PEM (необязательно)" MaxLength="1024" />
+                                </StackPanel>
+                            </StackPanel>
                         </controls:Expander>
                         <Button x:Name="ConnectButton" Click="ToggleConnection" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                 MinHeight="52" CornerRadius="13" Padding="16,10" Background="#FF71EAD5" Foreground="#FF072921"
@@ -84,7 +96,7 @@
                                 <TextBlock Grid.Column="2" Text="↗" FontSize="19" Foreground="#FF072921" LineHeight="24" />
                             </Grid>
                         </Button>
-                        <TextBlock Text="Ключ не сохраняется на диске." Style="{StaticResource Meta}" FontSize="12" />
+                        <TextBlock Text="Ключ и пароль не сохраняются на диске." Style="{StaticResource Meta}" FontSize="12" />
                     </StackPanel>
                 </Border>
                 <Border Grid.Row="1" Grid.Column="1" CornerRadius="22" BorderBrush="#425D827C" BorderThickness="1" Padding="20,18">
@@ -149,7 +161,7 @@
                                 </Button>
                             </Grid>
                         </Border>
-                        <TextBlock Text="TCP / IPv4 · Системный VPN не включается." Style="{StaticResource Meta}" FontSize="11" />
+                        <TextBlock x:Name="ProxyHint" Text="TCP / IPv4 · Системный VPN не включается." Style="{StaticResource Meta}" FontSize="11" />
                     </StackPanel>
                 </Border>
             </Grid>
@@ -160,7 +172,7 @@
                     <Ellipse Fill="#FF71EAD5" Opacity=".7" Width="5" Height="5" />
                     <TextBlock Text="Ядро Rust · Windows WinUI 3" Foreground="{StaticResource Muted}" FontSize="11" />
                 </StackPanel>
-                <TextBlock Text="FIRETUNNEL   0.2" Foreground="{StaticResource Muted}" FontSize="10" CharacterSpacing="120"
+                <TextBlock Text="FIRETUNNEL   0.3" Foreground="{StaticResource Muted}" FontSize="10" CharacterSpacing="120"
                            HorizontalAlignment="Right" VerticalAlignment="Center" />
             </Grid>
         </Border>

@@ -22,3 +22,9 @@ dotnet publish winui-app/FireTunnel.WinUI.csproj -c Release -r win-x64 -p:Platfo
 ~~~
 
 Портативная сборка включает Windows App SDK и .NET. Она заметно крупнее экспериментального одиночного Rust EXE; движок при этом остаётся компактной DLL. Не запускай EXE отдельно от папки.
+
+## 0.3: TrustTunnel
+Choose **TrustTunnel · HTTP/2** in the profile selector. Enter the endpoint,
+username and password. Advanced fields accept a certificate hostname,
+a custom SNI, and an optional path to a public PEM certificate or CA.
+See the [shared settings and limits](../native-ui/README.md).

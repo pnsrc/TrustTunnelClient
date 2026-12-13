@@ -1,5 +1,6 @@
 mod desktop_ffi;
 mod relay;
+mod trusttunnel;
 mod wire;
 
 use std::io;

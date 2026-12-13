@@ -16,3 +16,8 @@ macOS 26 SDK и Rust 1.95.0. На Mac с Apple Silicon скрипт собира
 распространения потребуется подпись Developer ID и нотарификация;
 не отключайте Gatekeeper. Лицензия GPL-3.0-or-later находится внутри
 FireTunnel.app; полный исходный код в этом репозитории.
+
+## 0.3: TrustTunnel
+Choose **TrustTunnel** in the protocol selector. Connection details stay in
+the UI process and the Rust core handles the authenticated TLS connection.
+See the [shared settings and limits](../native-ui/README.md).
