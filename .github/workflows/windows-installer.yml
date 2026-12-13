@@ -90,6 +90,25 @@ jobs:
         run: |
           choco install ninja nsis nasm strawberryperl -y --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Chocolatey/NSIS installers update the registry, not this runner's PATH.
+          # Keep the MSVC PATH and export only the added entries for later steps.
+          $registered = @(
+            [Environment]::GetEnvironmentVariable('Path', 'Machine')
+            [Environment]::GetEnvironmentVariable('Path', 'User')
+          ) -join ';'
+          $extras = @(
+            "$env:ProgramFiles\NASM"
+            "${env:ProgramFiles(x86)}\NASM"
+            "$env:LOCALAPPDATA\bin\NASM"
+          ) + ($registered -split ';')
+          foreach ($dir in ($extras | Select-Object -Unique)) {
+            if ($dir -and $dir -notin ($env:PATH -split ';') -and (Test-Path -LiteralPath $dir -PathType Container)) {
+              $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              $env:PATH += ";$dir"
+            }
+          }
+          nasm -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install "conan~=2.12" "pyyaml==6.0.3"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustup show active-toolchain
