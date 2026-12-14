@@ -32,7 +32,7 @@ ditto -x -k "$archive" "$tmp/relocated"
 app="$tmp/relocated/trusttunnel-qt.app"
 codesign --verify --deep --strict "$app"
 bin="$app/Contents/MacOS/trusttunnel-qt"
-lipo -verify_arch arm64 "$bin"
+lipo "$bin" -verify_arch arm64
 
 while IFS= read -r -d '' f; do
   if ! file -b "$f" | grep -q 'Mach-O'; then continue; fi
