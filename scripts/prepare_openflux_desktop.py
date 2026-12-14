@@ -70,6 +70,31 @@ for old, new in [
 if result != original:
     main.write_text(result, encoding="utf-8")
 
+# Read macOS bundle assets from Resources, not the code directory.
+for unit, old, new in [
+    (
+        "src/core/AppUiUtils.cpp",
+        '        if (!QFile::exists(assetPath)) {',
+        '        if (!QFile::exists(assetPath)) {\n'
+        '            assetPath = QCoreApplication::applicationDirPath() + "/../Resources/assets/logo.png";\n'
+        '        }\n'
+        '        if (!QFile::exists(assetPath)) {',
+    ),
+    (
+        "src/core/ConfigInspector.cpp",
+        '    QStringList candidates = {\n            QCoreApplication::applicationDirPath()',
+        '    QStringList candidates = {\n'
+        '            QCoreApplication::applicationDirPath() + "/../Resources/assets/LICENSE",\n'
+        '            QCoreApplication::applicationDirPath()',
+    ),
+]:
+    path = qt / unit
+    original = path.read_text(encoding="utf-8")
+    if new not in original:
+        if original.count(old) != 1:
+            raise SystemExit(f"Qt bundle resource lookup changed: {unit}")
+        path.write_text(original.replace(old, new, 1), encoding="utf-8")
+
 # Include the staged engine and notices in NSIS, and remove only those files
 # on uninstall (do not recursively delete user additions in that directory).
 installer = qt / "win/installer.nsi"

@@ -11,6 +11,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 app="$tmp/trusttunnel-qt.app"
 ditto "$src" "$app"
+# macOS treats Contents/MacOS children as executable code when signing.
+mkdir -p "$app/Contents/Resources"
+if [[ -d "$app/Contents/MacOS/assets" ]]; then
+  mv "$app/Contents/MacOS/assets" "$app/Contents/Resources/"
+fi
 "$qt/bin/macdeployqt" "$app" -codesign=- -no-strip -verbose=2
 
 for name in QtCore QtGui QtWidgets QtNetwork QtSvg; do
